@@ -1,0 +1,23 @@
+{
+  "name": "hot-bullet",
+  "version": "2.0.0",
+  "description": "HOT BULLET - Retro Arcade Multiplayer Game for Render.com",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "ws": "^8.18.0"
+  },
+  "keywords": [
+    "game",
+    "multiplayer",
+    "websocket",
+    "arcade",
+    "retro"
+  ],
+  "author": "icerix",
+  "license": "ISC"
+}

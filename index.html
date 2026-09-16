@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>HOT BULLET - Retro Arena Online (20 Players)</title>
+  <meta name="description" content="Juego arcade multijugador retro: solo hay un arma y una sola bala. Tienes 10 segundos para disparar o la pierdes. Partidas de hasta 20 jugadores.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="crt">
+  <div class="crt-overlay"></div>
+  <div class="crt-vignette"></div>
+
+  <main id="app">
+    <!-- Header / HUD del Juego -->
+    <header id="game-hud" class="hidden">
+      <div class="hud-box timer-box">
+        <span class="hud-label" data-i18n="time">TIEMPO</span>
+        <span id="round-timer" class="hud-value">60</span>
+      </div>
+
+      <div class="hud-box status-box">
+        <div class="hud-top-line">
+          <span class="hud-label" data-i18n="holder_label">PORTADOR DE LA BALA</span>
+          <span id="players-alive-badge" class="hud-players-tag">20 JUGADORES</span>
+          <span id="map-name-badge" class="hud-map-tag">MAPA: CYBER LABYRINTH</span>
+        </div>
+        <span id="bullet-holder-name" class="hud-value glowing" data-i18n="bullet_free">¡BALA LIBRE!</span>
+      </div>
+
+      <!-- Banner de evento caótico / evento de bala -->
+      <div id="event-hud-banner" class="hud-event-banner hidden">
+        <span id="event-hud-text">⚠️ ¡EVENTO!</span>
+      </div>
+
+      <div class="hud-box controls-hint-box">
+        <div class="lang-switch-hud">
+          <button class="btn-lang active" data-lang="es">ES</button>
+          <span class="lang-sep">|</span>
+          <button class="btn-lang" data-lang="en">EN</button>
+        </div>
+        <button id="btn-toggle-sound" class="arcade-btn-mini" title="Alternar Sonido">🔊</button>
+        <button id="btn-pause" class="arcade-btn-mini" title="Pausar">⏸</button>
+        <button id="btn-restart" class="arcade-btn-mini" title="Reiniciar">🔄</button>
+      </div>
+    </header>
+
+    <!-- Canvas Principal -->
+    <div id="canvas-wrapper">
+      <canvas id="gameCanvas" width="1000" height="1000"></canvas>
+      
+      <!-- Overlay de Alerta y Eventos Especiales -->
+      <div id="screen-alert" class="screen-alert hidden"></div>
+      <div id="event-alert-box" class="event-alert-box hidden">
+        <div class="event-title" id="event-title">¡TRIPLE BALA!</div>
+        <div class="event-desc" id="event-desc">¡2 CLONES SEÑUELO! ¡ENCUENTRA LA REAL!</div>
+      </div>
+    </div>
+
+    <!-- Menú Principal Ultra Limpio -->
+    <div id="menu-screen" class="modal-screen">
+      <div class="arcade-card menu-card-clean">
+        
+        <!-- Header Superior del Menú -->
+        <div class="menu-top-bar">
+          <div class="user-profile-chip" id="btn-open-auth">
+            <span class="user-avatar-icon">👾</span>
+            <span id="user-display-name">Invitado</span>
+            <span class="chip-divider">|</span>
+            <span class="time-played-tag">⏳ <span id="user-time-played">0m 0s</span></span>
+          </div>
+
+          <div class="menu-top-right">
+            <button id="btn-open-controls" class="arcade-btn-small" data-i18n="controls_btn">
+              🎮 TUS CONTROLES
+            </button>
+            <div class="lang-selector">
+              <button class="btn-lang active" data-lang="es">ES</button>
+              <span class="lang-sep">|</span>
+              <button class="btn-lang" data-lang="en">EN</button>
+            </div>
+          </div>
+        </div>
+
+        <h1 class="game-title">
+          <span class="title-hot">HOT</span> <span class="title-bullet">BULLET</span>
+        </h1>
+        <p class="tagline" data-i18n="tagline">1 ARMA. 1 BALA. 10 SEGUNDOS. QUIEN LA TENGA AL FINAL GANA.</p>
+
+        <!-- Selector de Modos de Juego -->
+        <div class="mode-tabs">
+          <button id="tab-solo" class="mode-tab-btn active">
+            🤖 <span data-i18n="mode_solo">MODO SOLO (VS BOTS)</span>
+          </button>
+          <button id="tab-online" class="mode-tab-btn">
+            🌐 <span data-i18n="mode_online">MULTIJUGADOR ONLINE (RENDER)</span>
+          </button>
+        </div>
+
+        <!-- Panel Modo Solo (Hasta 20 Jugadores) -->
+        <div id="panel-solo" class="mode-panel">
+          <div class="solo-settings-clean">
+            
+            <!-- Selector de Jugadores Totales (Hasta 20) -->
+            <div class="setting-card-clean player-count-card">
+              <div class="setting-header-row">
+                <label data-i18n="total_players_label">JUGADORES EN LA ARENA:</label>
+                <strong id="display-total-players" class="count-highlight">4 JUGADORES</strong>
+              </div>
+
+              <!-- Botones Rápidos -->
+              <div class="preset-count-btns">
+                <button type="button" class="btn-preset-count" data-count="2">2</button>
+                <button type="button" class="btn-preset-count active" data-count="4">4</button>
+                <button type="button" class="btn-preset-count" data-count="8">8</button>
+                <button type="button" class="btn-preset-count" data-count="12">12</button>
+                <button type="button" class="btn-preset-count" data-count="16">16</button>
+                <button type="button" class="btn-preset-count count-max" data-count="20" data-i18n="btn_20_max">🔥 20 MÁX</button>
+              </div>
+
+              <!-- Slider continuo (1 a 19 bots -> 2 a 20 jugadores) -->
+              <div class="slider-row">
+                <span>2</span>
+                <input type="range" id="slider-bots" min="1" max="19" value="3" class="retro-slider">
+                <span>20</span>
+              </div>
+            </div>
+
+            <!-- Fila de Duración y Mapa -->
+            <div class="settings-subgrid">
+              <div class="setting-card-clean">
+                <label for="select-duration" data-i18n="round_duration_label">DURACIÓN:</label>
+                <select id="select-duration" class="retro-select">
+                  <option value="45" data-i18n="dur_45">45 Segundos</option>
+                  <option value="60" selected data-i18n="dur_60">60 Segundos</option>
+                  <option value="90" data-i18n="dur_90">90 Segundos</option>
+                  <option value="120" data-i18n="dur_120">120 Segundos</option>
+                </select>
+              </div>
+
+              <div class="setting-card-clean">
+                <label data-i18n="map_selection_label">MAPA DE ARENA:</label>
+                <span class="map-badge-text" data-i18n="map_random_info">🎲 ALEATORIO (4 ARENAS)</span>
+              </div>
+            </div>
+
+          </div>
+
+          <button id="btn-start-game" class="arcade-btn primary-btn pulse-anim big-btn" data-i18n="start_game_btn">
+            ▶ INICIAR PARTIDA
+          </button>
+        </div>
+
+        <!-- Panel Modo Online (Render.com) -->
+        <div id="panel-online" class="mode-panel hidden">
+          <div class="online-box-clean">
+            <p class="online-desc" data-i18n="online_desc">
+              Partidas masivas de hasta 20 jugadores en salas online alojadas en Render.com.
+            </p>
+            
+            <div class="online-inputs-row">
+              <div class="input-group">
+                <label for="input-room-code" data-i18n="room_code_label">CÓDIGO DE SALA:</label>
+                <input type="text" id="input-room-code" placeholder="EJ: ARENA20" data-i18n-placeholder="placeholder_room_code" class="retro-input" maxlength="8">
+              </div>
+
+              <div class="input-group">
+                <label for="input-render-url" data-i18n="server_url_label">URL SERVIDOR (RENDER):</label>
+                <input type="text" id="input-render-url" placeholder="wss://hot-bullet.onrender.com" class="retro-input">
+              </div>
+            </div>
+
+            <div class="online-actions-row">
+              <button id="btn-join-room" class="arcade-btn secondary-btn" data-i18n="join_room_btn">
+                🚪 UNIRSE A SALA
+              </button>
+              <button id="btn-create-room" class="arcade-btn primary-btn" data-i18n="create_room_btn">
+                ➕ CREAR NUEVA SALA (MÁX 20)
+              </button>
+            </div>
+
+            <div id="online-status-msg" class="online-status-msg hidden"></div>
+          </div>
+        </div>
+
+        <!-- Footer Oficial de Derechos de Autor -->
+        <footer class="menu-footer">
+          <span id="copyright-text">© 2026 icerix - Todos los derechos reservados</span>
+        </footer>
+
+      </div>
+    </div>
+
+    <!-- Modal de Controles Personales -->
+    <div id="controls-modal" class="modal-screen hidden">
+      <div class="arcade-card controls-card">
+        <h2 data-i18n="your_controls_title">🎮 TUS CONTROLES</h2>
+        <p class="controls-subtitle" data-i18n="your_controls_sub">Configuración de combate para tu personaje</p>
+
+        <div class="clean-controls-grid">
+          <div class="ctrl-clean-item">
+            <span class="ctrl-icon">🕹️</span>
+            <div class="ctrl-text">
+              <strong data-i18n="ctrl_move_title">MOVERSE</strong>
+              <p><span data-i18n="ctrl_keys_label">Teclas</span> <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> <span data-i18n="or_label">o</span> <kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></p>
+            </div>
+          </div>
+
+          <div class="ctrl-clean-item">
+            <span class="ctrl-icon">⚡</span>
+            <div class="ctrl-text">
+              <strong data-i18n="ctrl_sprint_title">SPRINT (CORRER)</strong>
+              <p><span data-i18n="ctrl_sprint_desc">Mantén SHIFT o C (consume barra de estamina)</span></p>
+            </div>
+          </div>
+
+          <div class="ctrl-clean-item">
+            <span class="ctrl-icon">💨</span>
+            <div class="ctrl-text">
+              <strong data-i18n="ctrl_dash_title">DASH (EVASIÓN VELOZ)</strong>
+              <p><span data-i18n="ctrl_dash_desc">Presiona BARRA ESPACIADORA (Impulso rápido, cooldown 1.8s)</span></p>
+            </div>
+          </div>
+
+          <div class="ctrl-clean-item">
+            <span class="ctrl-icon">🎯</span>
+            <div class="ctrl-text">
+              <strong data-i18n="ctrl_action_title">DISPARAR / TACKLE</strong>
+              <p><span data-i18n="ctrl_action_desc">Presiona F o ENTER (Dispara si tienes la bala, embiste si no)</span></p>
+            </div>
+          </div>
+        </div>
+
+        <div class="rules-quick-summary">
+          <p>🔥 <strong data-i18n="rule_instant_title">AGARRE INSTANTÁNEO:</strong> <span data-i18n="rule_instant_body">¡Toca la bala libre para conseguirla al instante!</span></p>
+          <p>💥 <strong data-i18n="rule_steal_title">ROBO POR EMPUJÓN:</strong> <span data-i18n="rule_steal_body">Embiste al portador para que suelte la bala y salga disparada al azar.</span></p>
+          <p>🔮 <strong data-i18n="rule_events_title">EVENTOS DE BALA:</strong> <span data-i18n="rule_events_body">¡Atento si la bala se multiplica x3 con señuelos falsos o acelera a hiper-velocidad!</span></p>
+        </div>
+
+        <button id="btn-close-controls" class="arcade-btn primary-btn" data-i18n="understood_btn">
+          ENTENDIDO
+        </button>
+      </div>
+    </div>
+
+    <!-- Modal de Autenticación Supabase / Invitado -->
+    <div id="auth-modal" class="modal-screen hidden">
+      <div class="arcade-card auth-card">
+        <h2 data-i18n="auth_title">PERFIL DE JUGADOR</h2>
+        
+        <div class="auth-tabs">
+          <button id="tab-guest" class="auth-tab-btn active" data-i18n="guest_tab">INVITADO</button>
+          <button id="tab-login" class="auth-tab-btn" data-i18n="login_tab">INICIAR SESIÓN</button>
+          <button id="tab-register" class="auth-tab-btn" data-i18n="register_tab">REGISTRO</button>
+        </div>
+
+        <div id="panel-guest-auth" class="auth-form-panel">
+          <p class="auth-info" data-i18n="guest_info">
+            Juega al instante sin cuenta. Tu tiempo jugado se almacenará en este navegador.
+          </p>
+          <div class="form-group">
+            <label for="input-guest-name" data-i18n="guest_name_label">APODO DE JUGADOR:</label>
+            <input type="text" id="input-guest-name" class="retro-input" placeholder="Tu Apodo" data-i18n-placeholder="placeholder_nickname">
+          </div>
+          <button id="btn-save-guest" class="arcade-btn primary-btn" data-i18n="play_as_guest_btn">
+            JUGAR COMO INVITADO
+          </button>
+        </div>
+
+        <div id="panel-login-auth" class="auth-form-panel hidden">
+          <div class="form-group">
+            <label for="input-login-email" data-i18n="email_label">EMAIL:</label>
+            <input type="email" id="input-login-email" class="retro-input" placeholder="correo@ejemplo.com">
+          </div>
+          <div class="form-group">
+            <label for="input-login-password" data-i18n="password_label">CONTRASEÑA:</label>
+            <input type="password" id="input-login-password" class="retro-input" placeholder="••••••••">
+          </div>
+          <button id="btn-submit-login" class="arcade-btn primary-btn" data-i18n="login_btn">
+            ENTRAR
+          </button>
+        </div>
+
+        <div id="panel-register-auth" class="auth-form-panel hidden">
+          <div class="form-group">
+            <label for="input-reg-username" data-i18n="username_label">NOMBRE DE USUARIO:</label>
+            <input type="text" id="input-reg-username" class="retro-input" placeholder="GamerTag">
+          </div>
+          <div class="form-group">
+            <label for="input-reg-email" data-i18n="email_label">EMAIL:</label>
+            <input type="email" id="input-reg-email" class="retro-input" placeholder="correo@ejemplo.com">
+          </div>
+          <div class="form-group">
+            <label for="input-reg-password" data-i18n="password_label">CONTRASEÑA:</label>
+            <input type="password" id="input-reg-password" class="retro-input" placeholder="••••••••">
+          </div>
+          <button id="btn-submit-register" class="arcade-btn primary-btn" data-i18n="register_btn">
+            CREAR CUENTA
+          </button>
+        </div>
+
+        <div id="auth-status-msg" class="auth-status-msg hidden"></div>
+        <button id="btn-close-auth" class="arcade-btn-mini close-modal-corner" title="Cerrar">✕</button>
+      </div>
+    </div>
+
+    <!-- Pantalla de Victoria / Fin de Ronda -->
+    <div id="game-over-screen" class="modal-screen hidden">
+      <div class="arcade-card win-card">
+        <h2 class="game-over-title" data-i18n="game_over_title">¡TIEMPO AGOTADO!</h2>
+        <div id="winner-badge" class="winner-trophy">🏆</div>
+        <h3 id="winner-name" class="winner-announcement">JUGADOR 1 GANA</h3>
+        <p id="winner-description" class="winner-detail">¡Tenía el arma y la bala en su mano al terminar!</p>
+
+        <div class="postgame-stats" id="postgame-stats"></div>
+
+        <div class="game-over-actions">
+          <button id="btn-play-again" class="arcade-btn primary-btn" data-i18n="play_again_btn">
+            🔄 JUGAR DE NUEVO
+          </button>
+          <button id="btn-main-menu" class="arcade-btn secondary-btn" data-i18n="main_menu_btn">
+            🏠 MENÚ PRINCIPAL
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pantalla de Pausa -->
+    <div id="pause-screen" class="modal-screen hidden">
+      <div class="arcade-card pause-card">
+        <h2 data-i18n="pause_title">JUEGO EN PAUSA</h2>
+        <div class="pause-actions">
+          <button id="btn-resume" class="arcade-btn primary-btn" data-i18n="resume_btn">CONTINUAR</button>
+          <button id="btn-pause-restart" class="arcade-btn secondary-btn" data-i18n="restart_btn">REINICIAR</button>
+          <button id="btn-pause-menu" class="arcade-btn secondary-btn" data-i18n="main_menu_btn">MENÚ</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabaseClient.js"></script>
+  <script src="audio.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
