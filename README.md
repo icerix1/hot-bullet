@@ -96,13 +96,22 @@ El juego cuenta con seguimiento de tiempo jugado y autenticación. Para activar 
 
 ---
 
-## 🗺️ Arenas y Mapas
+## 🗺️ Arenas y Mapas (13 Mapas Únicos)
 
-El juego selecciona aleatoriamente entre 4 mapas con estructuras y dinámicas distintas:
-1. **CYBER LABYRINTH:** Muros en T y L con pasillos angostos para rebotes continuos en ángulos cerrados.
+El juego cuenta con 13 arenas temáticas con paletas visuales, iluminación neón, bumpers de rebote y muros tácticos únicos:
+1. **CYBER LABYRINTH:** Pasillos neón y esquinas tácticas para rebotes continuos en ángulos cerrados.
 2. **THE 4 FORTRESSES:** 4 búnkeres esquineros con aberturas defensivas y un patio central de combate.
-3. **NEON PILLARS:** Ocho columnas y túneles rectos ideales para acelerar la bala y usar Dash.
+3. **NEON PILLARS:** Columnas y túneles rectos ideales para acelerar la bala y usar Dash.
 4. **THE VORTEX:** Obstáculos orbitales concéntricos que canalizan la bala en trayectorias elípticas.
+5. **ACID MATRIX:** Pasajes en zigzag con tinte radioactivo y bumpers esquineros.
+6. **MAGMA CORE:** Caldera volcánica con bumpers de calor y paredes de choque frontales.
+7. **VOID OMEGA:** Monolitos espaciales y vacío cósmico para combate a máxima velocidad.
+8. **HYPER CUBE:** Anillos concéntricos y ángulos de 90 grados.
+9. **CHAOS PINBALL:** Bumpers multiplicados de alto rebote estilo pinball frenético.
+10. **GLACIAL SANCTUARY:** Búnker de diamante helado con corredores cristalinos y bumpers de alta velocidad.
+11. **TOXIC REACTOR:** Núcleo de reactor nuclear con cámaras de contención y pasajes de estrangulamiento.
+12. **SUPERNOVA CRUCIBLE:** Sistema orbital de doble núcleo y alerones deflectores de plasma.
+13. **ECLIPSE RUINS:** Patios ceremoniales con monolitos solares y pórticos perimetrales.
 
 ---
 

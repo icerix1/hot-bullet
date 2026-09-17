@@ -1,12 +1,12 @@
 // =========================================================================
-// HOT BULLET - CLIENTE DE AUTENTICACIÓN Y ESTADÍSTICAS SUPABASE
+// HOT BULLET - CLIENTE SUPABASE (SOLO USUARIO Y CONTRASEÑA)
+// © 2026 icerix - Todos los derechos reservados
 // =========================================================================
 
 class SupabaseAuthManager {
   constructor() {
-    // Configuración por defecto o placeholders editables por el usuario
-    this.supabaseUrl = localStorage.getItem('hb_supabase_url') || 'https://tu-proyecto.supabase.co';
-    this.supabaseKey = localStorage.getItem('hb_supabase_anon_key') || 'tu-anon-key';
+    this.supabaseUrl = localStorage.getItem('hb_supabase_url') || 'https://cflylkmjthktydfjuuvh.supabase.co';
+    this.supabaseKey = localStorage.getItem('hb_supabase_anon_key') || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNmbHlsa21qdGhrdHlkZmp1dXZoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk1MDg3MTEsImV4cCI6MjEwNTA4NDcxMX0.c3K9DlUmW6j1uxkZurTde14m0odij5h8S9vkYFRKVSY';
 
     this.client = null;
     this.currentUser = null;
@@ -22,12 +22,18 @@ class SupabaseAuthManager {
       try {
         this.client = window.supabase.createClient(this.supabaseUrl, this.supabaseKey);
       } catch (e) {
-        console.warn('Supabase no configurado, usando almacenamiento local:', e);
+        console.warn('Supabase no configurado, operando en modo local:', e);
       }
     }
   }
 
-  // Jugar como Invitado
+  // Genera un email sintético transparente a partir del nombre de usuario
+  _synthesizeEmail(username) {
+    const cleanUser = username.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return `${cleanUser || 'user'}@hotbullet.game`;
+  }
+
+  // Jugar como Invitado directo
   playAsGuest(username = null) {
     this.isGuest = true;
     const name = username || localStorage.getItem('hb_guest_name') || this.guestId;
@@ -40,47 +46,53 @@ class SupabaseAuthManager {
     return this.currentUser;
   }
 
-  // Iniciar Sesión con Supabase
-  async login(email, password) {
+  // Iniciar Sesión con solo Usuario y Contraseña
+  async login(username, password) {
+    const syntheticEmail = this._synthesizeEmail(username);
+
     if (!this.client) {
-      // Fallback local
+      // Fallback local instantáneo
       this.isGuest = false;
-      this.currentUser = { id: 'local_user', email, username: email.split('@')[0], isGuest: false };
+      this.currentUser = { id: 'local_' + username, username, isGuest: false };
+      localStorage.setItem('hb_saved_user', JSON.stringify(this.currentUser));
       return { user: this.currentUser, error: null };
     }
 
     const { data, error } = await this.client.auth.signInWithPassword({
-      email,
-      password
+      email: syntheticEmail,
+      password: password
     });
 
-    if (error) return { user: null, error: error.message };
+    if (error) return { user: null, error: 'Usuario o contraseña incorrectos' };
 
     this.isGuest = false;
     this.currentUser = {
       id: data.user.id,
-      email: data.user.email,
-      username: data.user.user_metadata?.username || data.user.email.split('@')[0],
+      username: data.user.user_metadata?.username || username,
       isGuest: false
     };
 
+    localStorage.setItem('hb_saved_user', JSON.stringify(this.currentUser));
     await this.fetchUserStats();
     return { user: this.currentUser, error: null };
   }
 
-  // Registrarse en Supabase
-  async register(email, password, username) {
+  // Registrarse con solo Usuario y Contraseña
+  async register(username, password) {
+    const syntheticEmail = this._synthesizeEmail(username);
+
     if (!this.client) {
       this.isGuest = false;
-      this.currentUser = { id: 'local_' + username, email, username, isGuest: false };
+      this.currentUser = { id: 'local_' + username, username, isGuest: false };
+      localStorage.setItem('hb_saved_user', JSON.stringify(this.currentUser));
       return { user: this.currentUser, error: null };
     }
 
     const { data, error } = await this.client.auth.signUp({
-      email,
-      password,
+      email: syntheticEmail,
+      password: password,
       options: {
-        data: { username: username || email.split('@')[0] }
+        data: { username: username }
       }
     });
 
@@ -89,11 +101,11 @@ class SupabaseAuthManager {
     this.isGuest = false;
     this.currentUser = {
       id: data.user?.id || 'registered',
-      email,
-      username: username || email.split('@')[0],
+      username: username,
       isGuest: false
     };
 
+    localStorage.setItem('hb_saved_user', JSON.stringify(this.currentUser));
     return { user: this.currentUser, error: null };
   }
 
@@ -102,10 +114,10 @@ class SupabaseAuthManager {
     if (this.client) {
       await this.client.auth.signOut();
     }
+    localStorage.removeItem('hb_saved_user');
     this.playAsGuest();
   }
 
-  // Obtener estadísticas del usuario
   async fetchUserStats() {
     if (this.client && this.currentUser && !this.isGuest) {
       try {
@@ -125,7 +137,6 @@ class SupabaseAuthManager {
     return this.totalSecondsPlayed;
   }
 
-  // Sumar tiempo jugado
   async addPlaytime(seconds) {
     this.totalSecondsPlayed += Math.round(seconds);
     localStorage.setItem('hb_time_played', this.totalSecondsPlayed.toString());
@@ -145,7 +156,6 @@ class SupabaseAuthManager {
     }
   }
 
-  // Formato legible del tiempo jugado (ej: "12m 45s" o "2h 15m")
   getFormattedPlaytime() {
     const totalMin = Math.floor(this.totalSecondsPlayed / 60);
     const secs = this.totalSecondsPlayed % 60;

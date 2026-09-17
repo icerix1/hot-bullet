@@ -14,8 +14,11 @@
   <div class="crt-overlay"></div>
   <div class="crt-vignette"></div>
 
+  <!-- Capa de Flash Blanco para Hitstop (Impacto Visceral) -->
+  <div id="hitstop-flash" class="hitstop-flash hidden"></div>
+
   <main id="app">
-    <!-- Header / HUD del Juego -->
+    <!-- Header / HUD del Juego Ultra Limpio -->
     <header id="game-hud" class="hidden">
       <div class="hud-box timer-box">
         <span class="hud-label" data-i18n="time">TIEMPO</span>
@@ -31,11 +34,6 @@
         <span id="bullet-holder-name" class="hud-value glowing" data-i18n="bullet_free">¡BALA LIBRE!</span>
       </div>
 
-      <!-- Banner de evento caótico / evento de bala -->
-      <div id="event-hud-banner" class="hud-event-banner hidden">
-        <span id="event-hud-text">⚠️ ¡EVENTO!</span>
-      </div>
-
       <div class="hud-box controls-hint-box">
         <div class="lang-switch-hud">
           <button class="btn-lang active" data-lang="es">ES</button>
@@ -48,34 +46,117 @@
       </div>
     </header>
 
-    <!-- Canvas Principal -->
+    <!-- Barra de Eventos Activos Desacoplada & Temporizador al Próximo Evento -->
+    <div class="event-hud-tracker-row">
+      <div id="next-event-badge" class="next-event-badge">
+        <span class="next-event-icon">⏱️</span>
+        <span id="next-event-countdown-text" data-i18n="next_event_countdown">PRÓXIMO EVENTO EN: 20s</span>
+      </div>
+      <div id="event-hud-banner" class="hud-event-banner hidden">
+        <span id="event-hud-text">⚠️ ¡EVENTO!</span>
+      </div>
+    </div>
+
+    <!-- Canvas Principal y Capas de Alerta No-Solapadas -->
     <div id="canvas-wrapper">
       <canvas id="gameCanvas" width="1000" height="1000"></canvas>
       
-      <!-- Overlay de Alerta y Eventos Especiales -->
+      <!-- Tabla Clasificatoria In-Game (Tiempo de Posesión de la Bala) -->
+      <div id="live-leaderboard" class="live-leaderboard hidden">
+        <div class="leaderboard-header">
+          <span class="leaderboard-icon">👑</span>
+          <span class="leaderboard-title" data-i18n="leaderboard_title">TIEMPO CON LA BALA</span>
+        </div>
+        <div id="leaderboard-rows" class="leaderboard-rows">
+          <!-- Filas generadas dinámicamente -->
+        </div>
+      </div>
+
+      <!-- Banner Gigante de Inicio de Combate -->
+      <div id="fight-banner" class="fight-banner hidden">¡ROUND 1... FIGHT!</div>
+
+      <!-- Pool Estático de Notificaciones de Medallas (CERO LAG / Cero Reflows) -->
+      <div id="medal-toast-container" class="medal-toast-container">
+        <div id="toast-slot-0" class="medal-toast hidden">
+          <span class="toast-medal-icon">🥇</span>
+          <div class="toast-medal-text">
+            <span class="toast-medal-title"></span>
+            <span class="toast-medal-desc"></span>
+          </div>
+        </div>
+        <div id="toast-slot-1" class="medal-toast hidden">
+          <span class="toast-medal-icon">🥇</span>
+          <div class="toast-medal-text">
+            <span class="toast-medal-title"></span>
+            <span class="toast-medal-desc"></span>
+          </div>
+        </div>
+        <div id="toast-slot-2" class="medal-toast hidden">
+          <span class="toast-medal-icon">🥇</span>
+          <div class="toast-medal-text">
+            <span class="toast-medal-title"></span>
+            <span class="toast-medal-desc"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Overlay de Alerta Dinámica (Centro de la Arena) -->
       <div id="screen-alert" class="screen-alert hidden"></div>
+
+      <!-- Modal Desplegable de Eventos Especiales (Bajo el HUD) -->
       <div id="event-alert-box" class="event-alert-box hidden">
         <div class="event-title" id="event-title">¡TRIPLE BALA!</div>
         <div class="event-desc" id="event-desc">¡2 CLONES SEÑUELO! ¡ENCUENTRA LA REAL!</div>
       </div>
+
+      <!-- Minimapa Radar Holográfico en la Esquina Inferior Derecha -->
+      <div id="minimap-wrapper" class="minimap-wrapper">
+        <div class="minimap-header">
+          <span class="minimap-title" data-i18n="minimap_title">RADAR</span>
+          <span class="minimap-live-indicator">LIVE</span>
+        </div>
+        <canvas id="minimapCanvas" width="160" height="160"></canvas>
+      </div>
     </div>
 
     <!-- Menú Principal Ultra Limpio -->
-    <div id="menu-screen" class="modal-screen">
+    <div id="menu-screen" class="modal-screen hidden">
       <div class="arcade-card menu-card-clean">
         
         <!-- Header Superior del Menú -->
         <div class="menu-top-bar">
-          <div class="user-profile-chip" id="btn-open-auth">
-            <span class="user-avatar-icon">👾</span>
-            <span id="user-display-name">Invitado</span>
-            <span class="chip-divider">|</span>
-            <span class="time-played-tag">⏳ <span id="user-time-played">0m 0s</span></span>
+          <div class="menu-top-left">
+            <div class="user-profile-chip" id="btn-open-auth">
+              <span class="user-avatar-icon">👾</span>
+              <span id="user-display-name">Invitado</span>
+              <span class="chip-divider">|</span>
+              <span class="time-played-tag">⏳ <span id="user-time-played">0m 0s</span></span>
+            </div>
+            <!-- Insignia de Racha Diaria -->
+            <div class="streak-chip" id="user-streak-badge" title="Racha de Días Jugados">
+              🔥 <span id="user-streak-count">1</span> <span data-i18n="days_streak">DÍAS</span>
+            </div>
+            <!-- Insignia de Nivel y Barra Mini de XP -->
+            <div class="xp-chip" id="user-xp-badge" title="Nivel de XP">
+              ⭐ <span id="user-level-tag">Nv. 1</span>
+              <div class="xp-mini-bar-bg">
+                <div class="xp-mini-bar-fill" id="user-xp-bar-fill" style="width: 0%;"></div>
+              </div>
+            </div>
           </div>
 
           <div class="menu-top-right">
+            <button id="btn-open-skins" class="arcade-btn-small btn-nav-accent" title="Armario de Skins">
+              👗 <span data-i18n="nav_skins">SKINS</span>
+            </button>
+            <button id="btn-open-quests" class="arcade-btn-small btn-nav-accent" title="Misiones Diarias & Playtime">
+              📜 <span data-i18n="nav_quests">MISIONES</span>
+            </button>
+            <button id="btn-open-xproad" class="arcade-btn-small btn-nav-gold" title="Camino de XP (1-1000)">
+              🏆 <span data-i18n="nav_xproad">CAMINO XP</span>
+            </button>
             <button id="btn-open-controls" class="arcade-btn-small" data-i18n="controls_btn">
-              🎮 TUS CONTROLES
+              🎮 CONTROLES
             </button>
             <div class="lang-selector">
               <button class="btn-lang active" data-lang="es">ES</button>
@@ -90,24 +171,14 @@
         </h1>
         <p class="tagline" data-i18n="tagline">1 ARMA. 1 BALA. 10 SEGUNDOS. QUIEN LA TENGA AL FINAL GANA.</p>
 
-        <!-- Selector de Modos de Juego -->
-        <div class="mode-tabs">
-          <button id="tab-solo" class="mode-tab-btn active">
-            🤖 <span data-i18n="mode_solo">MODO SOLO (VS BOTS)</span>
-          </button>
-          <button id="tab-online" class="mode-tab-btn">
-            🌐 <span data-i18n="mode_online">MULTIJUGADOR ONLINE (RENDER)</span>
-          </button>
-        </div>
-
-        <!-- Panel Modo Solo (Hasta 20 Jugadores) -->
+        <!-- Configuración de Partida Unificada (Bots & Amigos Online) -->
         <div id="panel-solo" class="mode-panel">
           <div class="solo-settings-clean">
             
             <!-- Selector de Jugadores Totales (Hasta 20) -->
             <div class="setting-card-clean player-count-card">
               <div class="setting-header-row">
-                <label data-i18n="total_players_label">JUGADORES EN LA ARENA:</label>
+                <label data-i18n="total_players_label">JUGADORES EN LA SALA:</label>
                 <strong id="display-total-players" class="count-highlight">4 JUGADORES</strong>
               </div>
 
@@ -121,7 +192,7 @@
                 <button type="button" class="btn-preset-count count-max" data-count="20" data-i18n="btn_20_max">🔥 20 MÁX</button>
               </div>
 
-              <!-- Slider continuo (1 a 19 bots -> 2 a 20 jugadores) -->
+              <!-- Slider continuo -->
               <div class="slider-row">
                 <span>2</span>
                 <input type="range" id="slider-bots" min="1" max="19" value="3" class="retro-slider">
@@ -143,46 +214,22 @@
 
               <div class="setting-card-clean">
                 <label data-i18n="map_selection_label">MAPA DE ARENA:</label>
-                <span class="map-badge-text" data-i18n="map_random_info">🎲 ALEATORIO (4 ARENAS)</span>
+                <span class="map-badge-text" data-i18n="map_random_info">🎲 ALEATORIO (13 ARENAS)</span>
               </div>
             </div>
 
           </div>
 
-          <button id="btn-start-game" class="arcade-btn primary-btn pulse-anim big-btn" data-i18n="start_game_btn">
-            ▶ INICIAR PARTIDA
-          </button>
-        </div>
-
-        <!-- Panel Modo Online (Render.com) -->
-        <div id="panel-online" class="mode-panel hidden">
-          <div class="online-box-clean">
-            <p class="online-desc" data-i18n="online_desc">
-              Partidas masivas de hasta 20 jugadores en salas online alojadas en Render.com.
-            </p>
-            
-            <div class="online-inputs-row">
-              <div class="input-group">
-                <label for="input-room-code" data-i18n="room_code_label">CÓDIGO DE SALA:</label>
-                <input type="text" id="input-room-code" placeholder="EJ: ARENA20" data-i18n-placeholder="placeholder_room_code" class="retro-input" maxlength="8">
-              </div>
-
-              <div class="input-group">
-                <label for="input-render-url" data-i18n="server_url_label">URL SERVIDOR (RENDER):</label>
-                <input type="text" id="input-render-url" placeholder="wss://hot-bullet.onrender.com" class="retro-input">
-              </div>
-            </div>
-
-            <div class="online-actions-row">
-              <button id="btn-join-room" class="arcade-btn secondary-btn" data-i18n="join_room_btn">
-                🚪 UNIRSE A SALA
-              </button>
-              <button id="btn-create-room" class="arcade-btn primary-btn" data-i18n="create_room_btn">
-                ➕ CREAR NUEVA SALA (MÁX 20)
+          <div class="solo-actions-row">
+            <button id="btn-open-lobby" class="arcade-btn primary-btn pulse-anim big-btn" data-i18n="open_lobby_btn">
+              ⚙️ ENTRAR A SALA PERSONALIZADA
+            </button>
+            <div class="quick-join-wrapper">
+              <input type="text" id="input-quick-code" placeholder="CÓDIGO DE SALA" class="retro-input quick-code-input" maxlength="10">
+              <button id="btn-quick-join" class="arcade-btn secondary-btn" data-i18n="join_code_btn">
+                🚪 UNIRSE
               </button>
             </div>
-
-            <div id="online-status-msg" class="online-status-msg hidden"></div>
           </div>
         </div>
 
@@ -191,6 +238,163 @@
           <span id="copyright-text">© 2026 icerix - Todos los derechos reservados</span>
         </footer>
 
+      </div>
+    </div>
+
+    <!-- PANTALLA DE SALA / LOBBY PERSONALIZABLE -->
+    <div id="lobby-screen" class="modal-screen hidden">
+      <div class="arcade-card lobby-card">
+        <div class="lobby-header">
+          <div class="lobby-header-left">
+            <h2 class="lobby-title" data-i18n="lobby_title">⚙️ SALA DE PARTIDA</h2>
+            <span class="lobby-host-badge" id="lobby-host-badge">👑 ANFITRIÓN: TÚ</span>
+          </div>
+          <div class="lobby-header-right">
+            <div class="lobby-code-badge-wrap">
+              <div class="lobby-code-meta">
+                <span class="lobby-code-label" data-i18n="room_code_label">CÓDIGO DE SALA:</span>
+                <span class="lobby-room-code-tag" id="lobby-code-tag">HOT-8492</span>
+              </div>
+              <button type="button" id="btn-copy-code" class="arcade-btn-mini copy-code-btn" title="Copiar Código de Sala">
+                📋 <span class="copy-btn-text" data-i18n="copy_btn">COPIAR</span>
+              </button>
+            </div>
+            <span id="copy-feedback-msg" class="copy-feedback hidden">¡COPIADO!</span>
+          </div>
+        </div>
+
+        <div class="lobby-body-grid">
+          <!-- Columna Izquierda: Modificadores y Ajustes -->
+          <div class="lobby-settings-panel">
+            <h3 class="panel-section-title" data-i18n="match_rules_title">REGLAS & MODIFICADORES</h3>
+
+            <!-- Opción de Llenar con Bots -->
+            <div class="lobby-setting-row bot-toggle-row">
+              <div class="setting-title-row">
+                <span class="setting-label" data-i18n="fill_bots_label">🤖 LLENAR CON BOTS:</span>
+                <label class="retro-switch">
+                  <input type="checkbox" id="toggle-enable-bots" checked>
+                  <span class="switch-slider"></span>
+                </label>
+              </div>
+              <span class="setting-help-text" data-i18n="fill_bots_desc">Actívalo para completar los espacios vacíos con bots.</span>
+            </div>
+
+            <!-- Velocidad de Jugadores -->
+            <div class="lobby-setting-row">
+              <div class="setting-title-row">
+                <span class="setting-label" data-i18n="player_speed_label">🏃 VELOCIDAD DE JUGADORES:</span>
+                <strong id="val-player-speed" class="setting-val-display">1.0x (Normal)</strong>
+              </div>
+              <input type="range" id="slider-player-speed" min="0.7" max="2.0" step="0.1" value="1.0" class="retro-slider">
+            </div>
+
+            <!-- Velocidad de la Bala -->
+            <div class="lobby-setting-row">
+              <div class="setting-title-row">
+                <span class="setting-label" data-i18n="bullet_speed_label">⚡ VELOCIDAD DE LA BALA:</span>
+                <strong id="val-bullet-speed" class="setting-val-display">1.0x (Estándar)</strong>
+              </div>
+              <input type="range" id="slider-bullet-speed" min="0.8" max="2.5" step="0.1" value="1.0" class="retro-slider">
+            </div>
+
+            <!-- Tiempo de Overheat -->
+            <div class="lobby-setting-row">
+              <div class="setting-title-row">
+                <span class="setting-label" data-i18n="overheat_time_label">🔥 TIEMPO DE OVERHEAT:</span>
+              </div>
+              <select id="select-overheat-time" class="retro-select">
+                <option value="5" data-i18n="overheat_5">5 Segundos (Pánico Total)</option>
+                <option value="10" selected data-i18n="overheat_10">10 Segundos (Clásico)</option>
+                <option value="15" data-i18n="overheat_15">15 Segundos (Estratégico)</option>
+                <option value="999" data-i18n="overheat_none">Infinito (Sin Overheat)</option>
+              </select>
+            </div>
+
+            <!-- Recarga de Dash -->
+            <div class="lobby-setting-row">
+              <div class="setting-title-row">
+                <span class="setting-label" data-i18n="dash_cooldown_label">💨 RECARGA DE DASH:</span>
+                <strong id="val-dash-cooldown" class="setting-val-display">1.8s (Estándar)</strong>
+              </div>
+              <input type="range" id="slider-dash-cooldown" min="0.6" max="3.0" step="0.2" value="1.8" class="retro-slider">
+            </div>
+
+            <!-- Fuerza de Knockback (Choque) -->
+            <div class="lobby-setting-row">
+              <div class="setting-title-row">
+                <span class="setting-label" data-i18n="knockback_force_label">💥 FUERZA DE CHOQUE (KNOCKBACK):</span>
+              </div>
+              <select id="select-knockback-force" class="retro-select">
+                <option value="1.0" selected data-i18n="kb_normal">1.0x (Normal)</option>
+                <option value="1.8" data-i18n="kb_heavy">1.8x (Demolición / Choque Fuerte)</option>
+                <option value="3.0" data-i18n="kb_pinball">3.0x (Pinball Humano)</option>
+              </select>
+            </div>
+
+            <!-- Selector de Mapa Específico -->
+            <div class="lobby-setting-row">
+              <div class="setting-title-row">
+                <span class="setting-label" data-i18n="arena_map_label">🗺️ SELECCIÓN DE MAPA:</span>
+              </div>
+              <select id="select-lobby-map" class="retro-select">
+                <option value="random" selected data-i18n="map_opt_random">🎲 ALEATORIO (Cualquiera de los 13)</option>
+                <option value="0" data-i18n="map_opt_0">1. CYBER LABYRINTH (Pasillos & Esquinas)</option>
+                <option value="1" data-i18n="map_opt_1">2. THE 4 FORTRESSES (Búnkeres & Patio)</option>
+                <option value="2" data-i18n="map_opt_2">3. NEON PILLARS (Columnas de Snipeo)</option>
+                <option value="3" data-i18n="map_opt_3">4. THE VORTEX (Cruz & Órbita Central)</option>
+                <option value="4" data-i18n="map_opt_4">5. ACID MATRIX (Pasajes Zigzag Neón)</option>
+                <option value="5" data-i18n="map_opt_5">6. MAGMA CORE (Caldera & Fosas de Lava)</option>
+                <option value="6" data-i18n="map_opt_6">7. VOID OMEGA (Monolitos & Gravedad Cero)</option>
+                <option value="7" data-i18n="map_opt_7">8. HYPER CUBE (Anillos Concéntricos)</option>
+                <option value="8" data-i18n="map_opt_8">9. CHAOS PINBALL (Bumpers Frenéticos)</option>
+                <option value="9" data-i18n="map_opt_9">10. GLACIAL SANCTUARY (Búnker Diamante & Hielo)</option>
+                <option value="10" data-i18n="map_opt_10">11. TOXIC REACTOR (Núcleo Radiactivo & Contención)</option>
+                <option value="11" data-i18n="map_opt_11">12. SUPERNOVA CRUCIBLE (Órbitas Gemelas & Plasma)</option>
+                <option value="12" data-i18n="map_opt_12">13. ECLIPSE RUINS (Obeliscos & Patios Sagrados)</option>
+              </select>
+            </div>
+
+            <!-- Duración de Ronda -->
+            <div class="lobby-setting-row">
+              <div class="setting-title-row">
+                <span class="setting-label" data-i18n="round_time_label">⏱️ DURACIÓN DE RONDA:</span>
+              </div>
+              <select id="select-lobby-duration" class="retro-select">
+                <option value="30" data-i18n="dur_30">30 Segundos (Blitz Caótico)</option>
+                <option value="60" selected data-i18n="dur_60">60 Segundos (Estándar)</option>
+                <option value="90" data-i18n="dur_90">90 Segundos (Táctico)</option>
+                <option value="120" data-i18n="dur_120">120 Segundos (Maratón)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Columna Derecha: Roster de 20 Jugadores -->
+          <div class="lobby-roster-panel">
+            <div class="roster-header-row">
+              <h3 class="panel-section-title" data-i18n="lobby_players_title">JUGADORES EN LA SALA</h3>
+              <span class="roster-count-badge" id="lobby-roster-count">4 / 20</span>
+            </div>
+            
+            <div class="roster-grid" id="lobby-roster-grid">
+              <!-- Renderizado dinámico de avatares -->
+            </div>
+
+            <div class="lobby-roster-tip" data-i18n="lobby_roster_tip">
+              💡 Puedes cambiar la cantidad de jugadores en cualquier momento antes de iniciar.
+            </div>
+          </div>
+        </div>
+
+        <!-- Botones de Acción del Lobby -->
+        <div class="lobby-actions-footer">
+          <button id="btn-lobby-back" class="arcade-btn secondary-btn" data-i18n="lobby_back_btn">
+            ⬅ VOLVER AL MENÚ
+          </button>
+          <button id="btn-lobby-start" class="arcade-btn primary-btn pulse-anim big-btn" data-i18n="lobby_start_btn">
+            🔥 ¡INICIAR COMBATE!
+          </button>
+        </div>
       </div>
     </div>
 
@@ -213,7 +417,7 @@
             <span class="ctrl-icon">⚡</span>
             <div class="ctrl-text">
               <strong data-i18n="ctrl_sprint_title">SPRINT (CORRER)</strong>
-              <p><span data-i18n="ctrl_sprint_desc">Mantén SHIFT o C (consume barra de estamina)</span></p>
+              <p><span data-i18n="ctrl_sprint_desc">Mantén SHIFT o C (¡Sprint Ilimitado!)</span></p>
             </div>
           </div>
 
@@ -229,7 +433,15 @@
             <span class="ctrl-icon">🎯</span>
             <div class="ctrl-text">
               <strong data-i18n="ctrl_action_title">DISPARAR / TACKLE</strong>
-              <p><span data-i18n="ctrl_action_desc">Presiona F o ENTER (Dispara si tienes la bala, embiste si no)</span></p>
+              <p><span data-i18n="ctrl_action_desc">Presiona F o ENTER (Disparo rápido si tienes la bala, embestida si no)</span></p>
+            </div>
+          </div>
+
+          <div class="ctrl-clean-item">
+            <span class="ctrl-icon">🪃</span>
+            <div class="ctrl-text">
+              <strong data-i18n="ctrl_boomerang_title">TIRO BOOMERANG CARGADO</strong>
+              <p><span data-i18n="ctrl_boomerang_desc">Mantén F o ENTER 2s con la bala: ¡Mega empujón y regresa a ti! (1 vez por posesión)</span></p>
             </div>
           </div>
         </div>
@@ -246,10 +458,15 @@
       </div>
     </div>
 
-    <!-- Modal de Autenticación Supabase / Invitado -->
-    <div id="auth-modal" class="modal-screen hidden">
-      <div class="arcade-card auth-card">
-        <h2 data-i18n="auth_title">PERFIL DE JUGADOR</h2>
+    <!-- PANTALLA DE ENTRADA / BIENVENIDA OBLIGATORIA (SOLO USUARIO Y CONTRASEÑA, SIN CORREO) -->
+    <div id="auth-modal" class="modal-screen welcome-entry-modal">
+      <div class="arcade-card auth-card welcome-card">
+        <div class="welcome-header">
+          <h1 class="welcome-game-title">
+            <span class="title-hot">HOT</span> <span class="title-bullet">BULLET</span>
+          </h1>
+          <p class="welcome-sub" data-i18n="welcome_sub">IDENTIFÍCATE PARA ENTRAR A LA ARENA</p>
+        </div>
         
         <div class="auth-tabs">
           <button id="tab-guest" class="auth-tab-btn active" data-i18n="guest_tab">INVITADO</button>
@@ -257,53 +474,51 @@
           <button id="tab-register" class="auth-tab-btn" data-i18n="register_tab">REGISTRO</button>
         </div>
 
+        <!-- Tab Invitado (Acceso instantáneo con 1 clic) -->
         <div id="panel-guest-auth" class="auth-form-panel">
           <p class="auth-info" data-i18n="guest_info">
-            Juega al instante sin cuenta. Tu tiempo jugado se almacenará en este navegador.
+            ¡Entra directo a jugar sin registro! Tu tiempo y estadísticas se guardan en este navegador.
           </p>
           <div class="form-group">
             <label for="input-guest-name" data-i18n="guest_name_label">APODO DE JUGADOR:</label>
             <input type="text" id="input-guest-name" class="retro-input" placeholder="Tu Apodo" data-i18n-placeholder="placeholder_nickname">
           </div>
-          <button id="btn-save-guest" class="arcade-btn primary-btn" data-i18n="play_as_guest_btn">
-            JUGAR COMO INVITADO
+          <button id="btn-save-guest" class="arcade-btn primary-btn big-auth-btn pulse-anim" data-i18n="play_as_guest_btn">
+            ⚡ JUGAR COMO INVITADO
           </button>
         </div>
 
+        <!-- Tab Login (Solo Usuario y Contraseña) -->
         <div id="panel-login-auth" class="auth-form-panel hidden">
           <div class="form-group">
-            <label for="input-login-email" data-i18n="email_label">EMAIL:</label>
-            <input type="email" id="input-login-email" class="retro-input" placeholder="correo@ejemplo.com">
+            <label for="input-login-username" data-i18n="username_label">USUARIO:</label>
+            <input type="text" id="input-login-username" class="retro-input" placeholder="GamerTag">
           </div>
           <div class="form-group">
             <label for="input-login-password" data-i18n="password_label">CONTRASEÑA:</label>
             <input type="password" id="input-login-password" class="retro-input" placeholder="••••••••">
           </div>
-          <button id="btn-submit-login" class="arcade-btn primary-btn" data-i18n="login_btn">
-            ENTRAR
+          <button id="btn-submit-login" class="arcade-btn primary-btn big-auth-btn" data-i18n="login_btn">
+            ENTRAR AL JUEGO
           </button>
         </div>
 
+        <!-- Tab Registro (Solo Usuario y Contraseña) -->
         <div id="panel-register-auth" class="auth-form-panel hidden">
           <div class="form-group">
             <label for="input-reg-username" data-i18n="username_label">NOMBRE DE USUARIO:</label>
             <input type="text" id="input-reg-username" class="retro-input" placeholder="GamerTag">
           </div>
           <div class="form-group">
-            <label for="input-reg-email" data-i18n="email_label">EMAIL:</label>
-            <input type="email" id="input-reg-email" class="retro-input" placeholder="correo@ejemplo.com">
-          </div>
-          <div class="form-group">
             <label for="input-reg-password" data-i18n="password_label">CONTRASEÑA:</label>
             <input type="password" id="input-reg-password" class="retro-input" placeholder="••••••••">
           </div>
-          <button id="btn-submit-register" class="arcade-btn primary-btn" data-i18n="register_btn">
+          <button id="btn-submit-register" class="arcade-btn primary-btn big-auth-btn" data-i18n="register_btn">
             CREAR CUENTA
           </button>
         </div>
 
         <div id="auth-status-msg" class="auth-status-msg hidden"></div>
-        <button id="btn-close-auth" class="arcade-btn-mini close-modal-corner" title="Cerrar">✕</button>
       </div>
     </div>
 
@@ -339,7 +554,189 @@
         </div>
       </div>
     </div>
+
+    <!-- MODAL 1: ARMARIO DE SKINS -->
+    <div id="skins-modal" class="modal-screen hidden">
+      <div class="arcade-card wardrobe-card">
+        <div class="modal-header-clean">
+          <div>
+            <h2 class="modal-title-neon" data-i18n="skins_modal_title">👗 ARMARIO DE SKINS</h2>
+            <p class="modal-sub-clean" data-i18n="skins_modal_sub">Equipa apariencias exclusivas con auras y efectos en combate</p>
+          </div>
+          <button id="btn-close-skins" class="arcade-btn-mini close-modal-btn">✕</button>
+        </div>
+
+        <div class="wardrobe-body-grid">
+          <!-- Preview de Skin Activa -->
+          <div class="skin-preview-box">
+            <div class="skin-avatar-large" id="skin-preview-avatar">
+              <div class="skin-glow-orb" id="skin-preview-glow"></div>
+              <span class="skin-avatar-icon" id="skin-preview-icon">👾</span>
+            </div>
+            <h3 class="skin-preview-title" id="skin-preview-title">CLASSIC NEON</h3>
+            <span class="skin-rarity-badge" id="skin-preview-rarity">COMÚN</span>
+            <p class="skin-preview-desc" id="skin-preview-desc">El traje de combate estándar de los gladiadores de Hot Bullet.</p>
+            <div class="skin-preview-actions">
+              <button id="btn-equip-skin" class="arcade-btn primary-btn pulse-anim" data-i18n="equip_skin_btn">EQUIPAR SKIN</button>
+              <span id="skin-equipped-tag" class="skin-equipped-badge hidden" data-i18n="equipped_badge">✓ EQUIPADA</span>
+            </div>
+          </div>
+
+          <!-- Cuadrícula de Skins -->
+          <div class="skins-catalog-panel">
+            <div class="skins-catalog-header">
+              <span data-i18n="all_skins_label">COLECCIÓN DE SKINS:</span>
+              <span class="skins-count-badge" id="skins-unlocked-count">1 / 13</span>
+            </div>
+            <div class="skins-grid" id="skins-grid">
+              <!-- Renderizado dinámico de tarjetas de skins -->
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL 2: MISIONES DIARIAS & PLAYTIME REWARDS -->
+    <div id="quests-modal" class="modal-screen hidden">
+      <div class="arcade-card quests-card">
+        <div class="modal-header-clean">
+          <div>
+            <h2 class="modal-title-neon" data-i18n="quests_modal_title">📜 MISIONES DIARIAS & TIEMPO</h2>
+            <p class="modal-sub-clean" data-i18n="quests_modal_sub">Completa desafíos que cambian diariamente y gana XP masivo</p>
+          </div>
+          <button id="btn-close-quests" class="arcade-btn-mini close-modal-btn">✕</button>
+        </div>
+
+        <div class="quests-body-grid">
+          <!-- Columna 1: Misiones Diarias -->
+          <div class="quests-column">
+            <div class="quests-col-header">
+              <span class="col-title">📅 MISIONES DE HOY</span>
+              <span class="col-badge-timer" id="quests-reset-timer">24h</span>
+            </div>
+            <div class="quests-list" id="daily-quests-list">
+              <!-- Renderizado dinámico de misiones -->
+            </div>
+          </div>
+
+          <!-- Columna 2: Recompensas por Tiempo Jugado -->
+          <div class="quests-column">
+            <div class="quests-col-header">
+              <span class="col-title">⏳ RECOMPENSAS POR TIEMPO JUGADO</span>
+              <span class="col-badge-time" id="playtime-total-display">0m</span>
+            </div>
+            <div class="quests-list" id="playtime-rewards-list">
+              <!-- Renderizado dinámico de hitos de tiempo -->
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL 3: CAMINO DE XP (NIVELES 1 A 1000) -->
+    <div id="xproad-modal" class="modal-screen hidden">
+      <div class="arcade-card xproad-card">
+        <div class="modal-header-clean">
+          <div>
+            <h2 class="modal-title-neon" data-i18n="xproad_title">🏆 CAMINO DE XP (NIVELES 1 A 1000)</h2>
+            <p class="modal-sub-clean" data-i18n="xproad_sub">Sube de nivel jugando y roba la bala para desbloquear skins míticas y divinas</p>
+          </div>
+          <button id="btn-close-xproad" class="arcade-btn-mini close-modal-btn">✕</button>
+        </div>
+
+        <!-- Banner de Nivel Actual -->
+        <div class="xproad-current-status">
+          <div class="xproad-level-sphere" id="xproad-sphere-lvl">
+            <span class="sphere-lvl-tag">NV.</span>
+            <span class="sphere-lvl-num">1</span>
+          </div>
+          <div class="xproad-status-info">
+            <div class="xproad-status-title">
+              <span id="xproad-status-text">GLADIADOR NOVATO</span>
+              <strong id="xproad-xp-counter">0 / 100 XP</strong>
+            </div>
+            <div class="xproad-bar-bg">
+              <div class="xproad-bar-fill" id="xproad-main-bar" style="width: 0%;"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pista de Niveles e Hitos Desplazable -->
+        <div class="xproad-track-wrapper">
+          <div class="xproad-track" id="xproad-track">
+            <!-- Nodos de nivel del 1 al 1000 renderizados dinámicamente -->
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL 4: PERFIL DE JUGADOR (INSPECCIÓN DE NIVEL Y RACHA EN SALA) -->
+    <div id="player-profile-modal" class="modal-screen hidden">
+      <div class="arcade-card player-profile-card">
+        <div class="modal-header-clean">
+          <div>
+            <h2 class="modal-title-neon" data-i18n="profile_modal_title">👤 PERFIL DE COMBATIENTE</h2>
+            <p class="modal-sub-clean" data-i18n="profile_modal_sub">Detalles, nivel de combate y racha de actividad en la arena</p>
+          </div>
+          <button id="btn-close-profile" class="arcade-btn-mini close-modal-btn">✕</button>
+        </div>
+
+        <div class="profile-card-content">
+          <div class="profile-header-strip">
+            <div class="profile-avatar-orb" id="profile-avatar-orb">
+              <span id="profile-avatar-icon">👾</span>
+            </div>
+            <div class="profile-meta-col">
+              <div class="profile-name-row">
+                <h3 id="profile-player-name">JUGADOR</h3>
+                <span id="profile-role-badge" class="profile-role-badge">👑 HUMANO</span>
+              </div>
+              <span id="profile-rank-tag" class="profile-rank-tag">GLADIADOR DE ÉLITE</span>
+            </div>
+          </div>
+
+          <div class="profile-stats-grid">
+            <div class="profile-stat-box">
+              <span class="profile-stat-icon">⭐</span>
+              <span class="profile-stat-label" data-i18n="profile_level_label">NIVEL DE XP</span>
+              <strong class="profile-stat-val" id="profile-level-val">Nv. 42</strong>
+            </div>
+
+            <div class="profile-stat-box streak-box-highlight">
+              <span class="profile-stat-icon">🔥</span>
+              <span class="profile-stat-label" data-i18n="profile_streak_label">RACHA DE DÍAS</span>
+              <strong class="profile-stat-val streak-num" id="profile-streak-val">5 Días</strong>
+            </div>
+
+            <div class="profile-stat-box">
+              <span class="profile-stat-icon">👗</span>
+              <span class="profile-stat-label" data-i18n="profile_skin_label">SKIN EQUIPADA</span>
+              <strong class="profile-stat-val" id="profile-skin-val">Cyber Ninja</strong>
+            </div>
+
+            <div class="profile-stat-box">
+              <span class="profile-stat-icon">⚔️</span>
+              <span class="profile-stat-label" data-i18n="profile_style_label">ESTILO DE COMBATE</span>
+              <strong class="profile-stat-val" id="profile-style-val">Agresivo</strong>
+            </div>
+          </div>
+
+          <div class="profile-bio-box">
+            <p id="profile-bio-desc">Combatiente preparado para la arena de 20 jugadores.</p>
+          </div>
+
+          <div class="profile-actions-row">
+            <button id="btn-profile-close" class="arcade-btn primary-btn profile-close-btn" data-i18n="close_btn">
+              VOLVER A LA SALA
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   </main>
+
+  <!-- Leyenda de Versión Discreta en la Esquina (Requisito v0.1) -->
+  <div id="game-version-badge" class="game-version-badge" title="Hot Bullet Version">0.1</div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabaseClient.js"></script>
