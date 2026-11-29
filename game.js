@@ -1523,6 +1523,103 @@
   window.addEventListener('keyup', (e) => activeKeys.delete(e.code));
 
   // =========================================================================
+  // CONTROLES TÁCTILES (CELULAR / TABLET): JOYSTICK FLOTANTE + DASH + ACCIÓN
+  // Empujar el joystick a fondo activa el sprint.
+  // =========================================================================
+  const touchInput = { moveX: 0, moveY: 0, dash: false, action: false };
+  const touchControlsEl = document.getElementById('touch-controls');
+  const touchMoveZone = document.getElementById('touch-move-zone');
+  const touchStickBase = document.getElementById('touch-stick-base');
+  const touchStickKnob = document.getElementById('touch-stick-knob');
+  const TOUCH_STICK_RADIUS = 58;
+  let isTouchDevice = false;
+  let touchControlsVisible = false;
+  let stickPointerId = null;
+  let stickOriginX = 0, stickOriginY = 0;
+
+  function enableTouchDevice() {
+    if (isTouchDevice) return;
+    isTouchDevice = true;
+    document.body.classList.add('touch-device');
+  }
+  if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) enableTouchDevice();
+  window.addEventListener('touchstart', enableTouchDevice, { passive: true });
+
+  function resetTouchStick() {
+    stickPointerId = null;
+    touchInput.moveX = 0; touchInput.moveY = 0;
+    if (touchStickBase) { touchStickBase.style.left = ''; touchStickBase.style.top = ''; touchStickBase.style.bottom = ''; }
+    if (touchStickKnob) touchStickKnob.style.transform = '';
+  }
+
+  function resetTouchInput() {
+    resetTouchStick();
+    touchInput.dash = false; touchInput.action = false;
+    if (touchControlsEl) touchControlsEl.querySelectorAll('.touch-btn.pressed').forEach(b => b.classList.remove('pressed'));
+  }
+
+  function moveTouchStick(e) {
+    let dx = e.clientX - stickOriginX, dy = e.clientY - stickOriginY;
+    const dist = Math.hypot(dx, dy);
+    if (dist > TOUCH_STICK_RADIUS) { dx = (dx / dist) * TOUCH_STICK_RADIUS; dy = (dy / dist) * TOUCH_STICK_RADIUS; }
+    touchStickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+    const mag = Math.min(dist, TOUCH_STICK_RADIUS) / TOUCH_STICK_RADIUS;
+    if (mag < 0.18) { touchInput.moveX = 0; touchInput.moveY = 0; }
+    else { touchInput.moveX = dx / TOUCH_STICK_RADIUS; touchInput.moveY = dy / TOUCH_STICK_RADIUS; }
+  }
+
+  if (touchControlsEl && touchMoveZone && touchStickBase && touchStickKnob) {
+    touchMoveZone.addEventListener('pointerdown', (e) => {
+      if (stickPointerId !== null) return;
+      e.preventDefault();
+      stickPointerId = e.pointerId;
+      try { touchMoveZone.setPointerCapture(e.pointerId); } catch (err) {}
+      // Joystick flotante: la base aparece donde apoyas el dedo
+      const zoneRect = touchMoveZone.getBoundingClientRect();
+      stickOriginX = e.clientX; stickOriginY = e.clientY;
+      touchStickBase.style.bottom = 'auto';
+      touchStickBase.style.left = `${e.clientX - zoneRect.left - touchStickBase.offsetWidth / 2}px`;
+      touchStickBase.style.top = `${e.clientY - zoneRect.top - touchStickBase.offsetHeight / 2}px`;
+      moveTouchStick(e);
+    });
+    touchMoveZone.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== stickPointerId) return;
+      e.preventDefault();
+      moveTouchStick(e);
+    });
+    const endStick = (e) => { if (e.pointerId === stickPointerId) resetTouchStick(); };
+    touchMoveZone.addEventListener('pointerup', endStick);
+    touchMoveZone.addEventListener('pointercancel', endStick);
+    touchMoveZone.addEventListener('lostpointercapture', endStick);
+
+    const bindTouchButton = (id, key) => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      const set = (down) => (e) => {
+        e.preventDefault();
+        touchInput[key] = down;
+        btn.classList.toggle('pressed', down);
+        if (down) { try { btn.setPointerCapture(e.pointerId); } catch (err) {} }
+      };
+      btn.addEventListener('pointerdown', set(true));
+      btn.addEventListener('pointerup', set(false));
+      btn.addEventListener('pointercancel', set(false));
+      btn.addEventListener('lostpointercapture', set(false));
+    };
+    bindTouchButton('touch-btn-dash', 'dash');
+    bindTouchButton('touch-btn-action', 'action');
+    touchControlsEl.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  function syncTouchControls() {
+    const shouldShow = isTouchDevice && gameState === 'PLAYING';
+    if (shouldShow === touchControlsVisible || !touchControlsEl) return;
+    touchControlsVisible = shouldShow;
+    touchControlsEl.classList.toggle('hidden', !shouldShow);
+    if (!shouldShow) resetTouchInput();
+  }
+
+  // =========================================================================
   // MEGA OPTIMIZACIÓN: POOLING DE PARTÍCULAS Y TEXTOS FLOTANTES
   // Cero allocations en tiempo de ejecución (0 garbage collector pauses para 20 jugadores)
   // =========================================================================
@@ -2579,6 +2676,14 @@
         sprintPressed = activeKeys.has('ShiftLeft') || activeKeys.has('ShiftRight') || activeKeys.has('KeyC');
         dashPressed = activeKeys.has('Space');
         actionPressed = activeKeys.has('KeyF') || activeKeys.has('Enter');
+
+        // Entrada táctil (joystick a fondo = sprint)
+        if (touchInput.moveX !== 0 || touchInput.moveY !== 0) {
+          moveX += touchInput.moveX; moveY += touchInput.moveY;
+          if (Math.hypot(touchInput.moveX, touchInput.moveY) > 0.85) sprintPressed = true;
+        }
+        if (touchInput.dash) dashPressed = true;
+        if (touchInput.action) actionPressed = true;
       } else if (this.role === 'bot') {
         // MEGA OPTIMIZACIÓN: IA escalonada (evalúa cada 3 frames por bot, dividiendo el coste de IA por 3)
         if ((gameFrameCount + this.id) % 3 === 0 || !this.cachedAi) {
@@ -3720,6 +3825,7 @@
       update(dt);
     }
 
+    syncTouchControls();
     render();
     requestAnimationFrame(gameLoop);
   }

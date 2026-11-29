@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>HOT BULLET - Retro Arena Online (20 Players)</title>
   <meta name="description" content="Juego arcade multijugador retro: solo hay un arma y una sola bala. Tienes 10 segundos para disparar o la pierdes. Partidas de hasta 20 jugadores.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -117,6 +117,17 @@
         </div>
         <canvas id="minimapCanvas" width="160" height="160"></canvas>
       </div>
+    </div>
+
+    <!-- Controles Táctiles (Celular / Tablet): joystick flotante + botones -->
+    <div id="touch-controls" class="touch-controls hidden">
+      <div id="touch-move-zone" class="touch-move-zone">
+        <div id="touch-stick-base" class="touch-stick-base">
+          <div id="touch-stick-knob" class="touch-stick-knob"></div>
+        </div>
+      </div>
+      <button type="button" id="touch-btn-dash" class="touch-btn touch-btn-dash">DASH</button>
+      <button type="button" id="touch-btn-action" class="touch-btn touch-btn-action">🔥</button>
     </div>
 
     <!-- Menú Principal Ultra Limpio -->

@@ -16,6 +16,8 @@ Un juego arcade multijugador retro con estética cyberpunk/synthwave, física de
 | **Dash (Evasión Rápida)** | `Barra Espaciadora` | Botón A |
 | **Disparar / Tackle** | `F` o `Enter` | Botón X / Gatillo R1 |
 
+**Celular / Tablet (táctil):** joystick flotante en la mitad izquierda de la pantalla (empujarlo a fondo activa el sprint), botón **DASH** y botón **🔥** para disparar / tackle (mantenerlo 2 s con la bala carga el boomerang).
+
 ---
 
 ## 🚀 PASO 1: Cómo Subir el Juego a GitHub
