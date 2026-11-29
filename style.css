@@ -2077,7 +2077,35 @@ kbd {
 }
 
 /* =========================================================================
-   CONTROLES TÁCTILES (CELULAR / TABLET)
+   UTILIDAD GLOBAL: .hidden oculta cualquier elemento
+   (antes solo estaba definido para algunos, y los toasts de medallas,
+   el aviso "¡COPIADO!" y otros quedaban siempre visibles)
+   ========================================================================= */
+.hidden {
+  display: none !important;
+}
+
+body {
+  height: 100dvh;
+}
+
+.arcade-card,
+.lobby-card,
+.wardrobe-card,
+.quests-card,
+.xproad-card {
+  max-height: 94dvh;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+body.in-match .game-version-badge {
+  display: none;
+}
+
+/* =========================================================================
+   BOTONES DE HABILIDAD (DASH / ACCIÓN) CON COOLDOWN + JOYSTICK TÁCTIL
+   En táctil son pulsables; en escritorio son indicadores con la tecla.
    ========================================================================= */
 .touch-controls {
   position: fixed;
@@ -2090,6 +2118,7 @@ kbd {
 }
 
 .touch-move-zone {
+  display: none;
   position: absolute;
   left: 0;
   bottom: 0;
@@ -2099,10 +2128,14 @@ kbd {
   touch-action: none;
 }
 
+body.touch-device .touch-move-zone {
+  display: block;
+}
+
 .touch-stick-base {
   position: absolute;
-  left: calc(28px + env(safe-area-inset-left));
-  bottom: calc(28px + env(safe-area-inset-bottom));
+  left: calc(26px + env(safe-area-inset-left));
+  bottom: calc(26px + env(safe-area-inset-bottom));
   width: 116px;
   height: 116px;
   border-radius: 50%;
@@ -2125,76 +2158,763 @@ kbd {
 }
 
 .touch-btn {
+  --cd: 0;
+  --btn-color: #00f0ff;
   position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
   border-radius: 50%;
+  border: 2px solid var(--btn-color);
+  background: rgba(8, 12, 25, 0.78);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--btn-color) 55%, transparent);
   font-family: 'Press Start 2P', monospace, sans-serif;
   color: #fff;
-  pointer-events: auto;
+  overflow: hidden;
+  pointer-events: none;
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
 
-.touch-btn-action {
-  right: calc(24px + env(safe-area-inset-right));
-  bottom: calc(30px + env(safe-area-inset-bottom));
-  width: 88px;
-  height: 88px;
-  font-size: 30px;
-  border: 2px solid #ff0055;
-  background: rgba(255, 0, 85, 0.22);
-  box-shadow: 0 0 16px rgba(255, 0, 85, 0.5);
+body.touch-device .touch-btn {
+  pointer-events: auto;
+}
+
+/* Barrido de cooldown tipo reloj */
+.touch-btn-cd {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(rgba(0, 0, 0, 0.78) calc(var(--cd) * 1turn), transparent 0);
+  pointer-events: none;
+}
+
+.touch-btn-icon,
+.touch-btn-label,
+.touch-btn-key {
+  position: relative;
+  pointer-events: none;
+  line-height: 1;
+}
+
+.touch-btn-icon {
+  font-size: 22px;
+}
+
+.touch-btn-label {
+  font-size: 7px;
+  letter-spacing: 0.5px;
+  text-shadow: 0 0 4px #000, 0 0 2px #000;
+}
+
+.touch-btn-key {
+  font-size: 6px;
+  color: var(--btn-color);
+  opacity: 0.9;
+}
+
+body.touch-device .touch-btn-key {
+  display: none;
+}
+
+.touch-btn.on-cooldown {
+  border-color: #556;
+  box-shadow: none;
+}
+
+.touch-btn.on-cooldown .touch-btn-icon {
+  opacity: 0.4;
+}
+
+.touch-btn.on-cooldown .touch-btn-label {
+  font-size: 11px;
+  color: #ffe600;
 }
 
 .touch-btn-dash {
-  right: calc(122px + env(safe-area-inset-right));
-  bottom: calc(18px + env(safe-area-inset-bottom));
-  width: 68px;
-  height: 68px;
+  --btn-color: #ffe600;
+}
+
+.touch-btn-action {
+  --btn-color: #00f0ff;
+}
+
+.touch-btn-action.mode-shoot {
+  --btn-color: #ff0055;
+}
+
+.touch-btn-action.mode-charging {
+  --btn-color: #00f0ff;
+  border-color: #00f0ff;
+  box-shadow: 0 0 14px rgba(0, 240, 255, 0.5);
+}
+
+.touch-btn-action.mode-charging .touch-btn-icon {
+  opacity: 1;
+}
+
+.touch-btn-action.mode-charging .touch-btn-label {
+  color: #00f0ff;
   font-size: 9px;
-  border: 2px solid #ffe600;
-  background: rgba(255, 230, 0, 0.16);
-  box-shadow: 0 0 14px rgba(255, 230, 0, 0.45);
+}
+
+.touch-btn-action.mode-ready {
+  --btn-color: #39ff14;
+  animation: ability-ready-pulse 0.4s ease-in-out infinite alternate;
+}
+
+.touch-btn-action.mode-ready .touch-btn-label {
+  color: #39ff14;
+}
+
+@keyframes ability-ready-pulse {
+  from { box-shadow: 0 0 10px rgba(57, 255, 20, 0.5); }
+  to { box-shadow: 0 0 26px rgba(57, 255, 20, 0.95); }
 }
 
 .touch-btn.pressed {
   transform: scale(0.92);
-  filter: brightness(1.6);
+  filter: brightness(1.5);
 }
 
-/* En pantallas táctiles chicas: liberar la arena de paneles superpuestos */
+/* Escritorio: indicadores compactos abajo a la izquierda */
+.touch-btn-dash {
+  left: 20px;
+  bottom: 20px;
+  width: 66px;
+  height: 66px;
+}
+
+.touch-btn-action {
+  left: 96px;
+  bottom: 20px;
+  width: 66px;
+  height: 66px;
+}
+
+/* Táctil: botones grandes al alcance del pulgar derecho */
+body.touch-device .touch-btn-action {
+  left: auto;
+  right: calc(20px + env(safe-area-inset-right));
+  bottom: calc(34px + env(safe-area-inset-bottom));
+  width: 92px;
+  height: 92px;
+}
+
+body.touch-device .touch-btn-action .touch-btn-icon {
+  font-size: 30px;
+}
+
+body.touch-device .touch-btn-dash {
+  left: auto;
+  right: calc(122px + env(safe-area-inset-right));
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  width: 74px;
+  height: 74px;
+}
+
 body.touch-device {
   touch-action: manipulation;
   overscroll-behavior: none;
 }
 
+/* =========================================================================
+   INTERFAZ MÓVIL: MENÚS, SALA Y MODALES (pantallas angostas)
+   ========================================================================= */
+@media (max-width: 700px) {
+  .arcade-card,
+  .lobby-card,
+  .wardrobe-card,
+  .quests-card,
+  .xproad-card,
+  .player-profile-card {
+    width: 96%;
+    padding: 14px 12px;
+  }
+
+  /* Nada puede forzar scroll horizontal */
+  .arcade-card *,
+  .lobby-card * {
+    min-width: 0;
+  }
+  .retro-input,
+  .retro-select {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    font-size: 10px;
+    padding: 10px;
+  }
+
+  /* Menú principal */
+  .menu-top-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .menu-top-left {
+    justify-content: center;
+  }
+  .menu-top-right {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+  }
+  .menu-top-right .arcade-btn-small {
+    flex: 1 1 40%;
+  }
+  .user-profile-chip,
+  .streak-chip,
+  .xp-chip {
+    font-size: 8.5px;
+    padding: 7px 10px;
+  }
+  .game-title {
+    font-size: 24px;
+    letter-spacing: 2px;
+  }
+  .tagline {
+    font-size: 8px;
+    letter-spacing: 1px;
+    line-height: 1.6;
+    margin-bottom: 14px;
+  }
+  .mode-tabs {
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 14px;
+  }
+  .mode-tab-btn {
+    justify-content: center;
+    padding: 11px 10px;
+  }
+  .setting-header-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .setting-card-clean label,
+  .input-group label,
+  .form-group label {
+    font-size: 8.5px;
+    line-height: 1.5;
+  }
+  .btn-preset-count {
+    flex: 1 1 auto;
+    font-size: 10px;
+    padding: 10px 8px;
+  }
+  .retro-slider {
+    height: 10px;
+  }
+  .big-btn {
+    width: 100%;
+    font-size: 11px;
+    padding: 14px 10px;
+    line-height: 1.5;
+  }
+  .quick-join-wrapper,
+  .online-inputs-row,
+  .online-actions-row {
+    flex-direction: column;
+  }
+  .online-actions-row .arcade-btn,
+  .quick-join-wrapper .arcade-btn {
+    width: 100%;
+  }
+  .online-desc,
+  .online-status-msg,
+  .auth-info,
+  .menu-footer {
+    font-size: 8.5px;
+    line-height: 1.6;
+  }
+
+  /* Botones cómodos para el dedo */
+  .arcade-btn {
+    padding: 12px 14px;
+    line-height: 1.4;
+  }
+  .arcade-btn-small {
+    font-size: 8.5px;
+    padding: 9px 8px;
+  }
+  .arcade-btn-mini {
+    width: 36px;
+    height: 36px;
+    font-size: 13px;
+  }
+  .close-modal-btn {
+    width: 34px;
+    height: 34px;
+    flex-shrink: 0;
+  }
+  .auth-tab-btn {
+    flex: 1;
+    font-size: 8px;
+    padding: 10px 4px;
+    line-height: 1.4;
+  }
+  .welcome-game-title {
+    font-size: 26px;
+  }
+
+  /* Sala / Lobby */
+  .lobby-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .lobby-title {
+    font-size: 14px;
+  }
+  .lobby-code-badge-wrap {
+    max-width: none;
+    justify-content: space-between;
+  }
+  .setting-label,
+  .setting-val-display,
+  .lobby-host-badge,
+  .roster-count-badge {
+    font-size: 8.5px;
+    line-height: 1.5;
+  }
+  .setting-help-text,
+  .lobby-roster-tip {
+    font-size: 8px;
+    line-height: 1.5;
+  }
+  .lobby-setting-row {
+    margin-bottom: 14px;
+  }
+  .roster-grid {
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    max-height: 190px;
+  }
+  .roster-chip {
+    font-size: 8px;
+    padding: 9px 8px;
+  }
+  .roster-status {
+    font-size: 7px;
+  }
+  .lobby-actions-footer {
+    flex-direction: column-reverse;
+    gap: 8px;
+    position: sticky;
+    bottom: -14px;
+    background: rgba(8, 10, 22, 0.97);
+    padding: 10px 0 14px;
+    margin-bottom: -14px;
+    z-index: 5;
+  }
+  .lobby-actions-footer .arcade-btn {
+    width: 100%;
+    margin: 0;
+  }
+
+  /* Modales: controles, skins, misiones, camino de XP, perfil */
+  .modal-header-clean {
+    gap: 8px;
+  }
+  .modal-title-neon {
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  .modal-sub-clean,
+  .controls-subtitle {
+    font-size: 8px;
+    line-height: 1.5;
+  }
+  .ctrl-text strong {
+    font-size: 9px;
+    line-height: 1.4;
+  }
+  .ctrl-text p,
+  .rules-quick-summary {
+    font-size: 8.5px;
+    line-height: 1.6;
+  }
+  kbd {
+    font-size: 8px;
+    padding: 3px 5px;
+  }
+  .skin-preview-desc,
+  .skin-card-name {
+    font-size: 8px;
+    line-height: 1.5;
+  }
+  .skin-card-req,
+  .skin-rarity-badge {
+    font-size: 7.5px;
+  }
+  .skins-grid {
+    grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+    max-height: none;
+  }
+  .col-title {
+    font-size: 9px;
+    line-height: 1.4;
+  }
+  .quest-item-header {
+    gap: 8px;
+    align-items: flex-start;
+  }
+  .quest-item-title {
+    font-size: 9px;
+    line-height: 1.4;
+  }
+  .quest-item-xp,
+  .quest-prog-num,
+  .col-badge-timer,
+  .col-badge-time {
+    font-size: 8px;
+    white-space: nowrap;
+  }
+  .btn-claim-reward {
+    font-size: 8px;
+    padding: 7px 8px;
+  }
+  .xproad-status-title {
+    flex-wrap: wrap;
+    gap: 4px;
+    line-height: 1.4;
+  }
+  .xproad-track-wrapper {
+    max-height: none;
+  }
+  .xproad-node {
+    gap: 8px;
+    align-items: center;
+  }
+  .xproad-node-lvl {
+    font-size: 8.5px;
+    width: 52px;
+    flex-shrink: 0;
+    line-height: 1.4;
+  }
+  .xproad-node-reward {
+    font-size: 8.5px;
+    line-height: 1.5;
+  }
+  .xproad-node-type {
+    font-size: 7.5px;
+  }
+  .profile-stat-label,
+  .profile-role-badge {
+    font-size: 7.5px;
+    line-height: 1.4;
+  }
+  #profile-bio-desc {
+    font-size: 8.5px;
+  }
+
+  /* Fin de partida y pausa */
+  .game-over-title {
+    font-size: 15px;
+    line-height: 1.4;
+  }
+  .winner-announcement {
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .solo-actions-row {
+    flex-direction: column;
+  }
+  .solo-actions-row .arcade-btn {
+    width: 100%;
+  }
+  #pause-screen .arcade-card .arcade-btn {
+    display: block;
+    width: 100%;
+    margin: 8px 0 0;
+  }
+}
+
+/* Teléfono apaisado: poco alto disponible */
+@media (max-height: 520px) {
+  .arcade-card,
+  .lobby-card,
+  .wardrobe-card,
+  .quests-card,
+  .xproad-card {
+    max-height: 97dvh;
+    padding: 12px 16px;
+  }
+  .welcome-game-title,
+  .game-title {
+    font-size: 22px;
+    margin-bottom: 4px;
+  }
+  .tagline {
+    margin-bottom: 10px;
+  }
+  .winner-trophy {
+    font-size: 30px;
+    margin: 2px 0;
+  }
+  .arcade-btn-mini {
+    width: 34px;
+    height: 34px;
+  }
+  .close-modal-btn {
+    width: 32px;
+    height: 32px;
+  }
+  .skins-grid,
+  .xproad-track-wrapper {
+    max-height: none;
+  }
+  .lobby-actions-footer {
+    position: sticky;
+    bottom: -12px;
+    background: rgba(8, 10, 22, 0.97);
+    padding: 8px 0 12px;
+    margin-bottom: -12px;
+    z-index: 5;
+  }
+}
+
+/* =========================================================================
+   HUD EN PARTIDA PARA PANTALLAS CHICAS
+   ========================================================================= */
 @media (max-width: 900px), (max-height: 520px) {
-  body.touch-device .minimap-wrapper {
-    display: none;
-  }
-  body.touch-device .live-leaderboard {
-    transform: scale(0.6);
-    transform-origin: top right;
-    top: 58px;
-    right: 6px;
-    opacity: 0.85;
-  }
-  body.touch-device #game-hud {
-    top: 6px;
+  #game-hud {
+    top: calc(4px + env(safe-area-inset-top));
     width: 98%;
     gap: 4px;
   }
-  body.touch-device .hud-box {
-    padding: 4px 6px;
+  .hud-box {
+    padding: 3px 6px;
   }
-  body.touch-device .timer-box {
-    min-width: 56px;
+  .timer-box {
+    min-width: 54px;
   }
-  body.touch-device .status-box {
+  .status-box {
     flex: 1 1 auto;
     min-width: 0;
+    max-width: none;
   }
-  body.touch-device .hud-top-line,
-  body.touch-device .lang-switch-hud {
+  #bullet-holder-name {
+    font-size: 10px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .hud-top-line,
+  .lang-switch-hud,
+  .timer-box .hud-label {
     display: none;
   }
+  .controls-hint-box {
+    gap: 4px;
+    padding: 3px 4px;
+  }
+  .minimap-wrapper {
+    display: none;
+  }
+  .screen-alert {
+    font-size: 9px;
+    white-space: normal;
+    text-align: center;
+    width: max-content;
+    max-width: 92vw;
+    line-height: 1.5;
+    padding: 6px 10px;
+  }
+  .fight-banner {
+    font-size: 16px;
+  }
+  .event-alert-box {
+    width: max-content;
+    max-width: 92vw;
+    padding: 8px 12px;
+    text-align: center;
+  }
+  .event-alert-box .event-title {
+    font-size: 11px;
+  }
+  .event-alert-box .event-desc {
+    font-size: 8px;
+    line-height: 1.5;
+  }
+  .next-event-badge,
+  .hud-event-banner {
+    font-size: 7px;
+    padding: 3px 8px;
+  }
+  .medal-toast {
+    padding: 5px 9px;
+    gap: 6px;
+  }
+  .toast-medal-icon {
+    font-size: 15px;
+  }
+  .toast-medal-title {
+    font-size: 8px;
+  }
+  .toast-medal-desc {
+    display: none;
+  }
+  /* Tabla en vivo compacta: solo el top 3, sin encabezado */
+  .live-leaderboard {
+    width: 132px;
+    padding: 3px 4px;
+    gap: 2px;
+    opacity: 0.88;
+  }
+  .leaderboard-header {
+    display: none;
+  }
+  .leaderboard-row:nth-child(n+4) {
+    display: none;
+  }
+  .leaderboard-name {
+    max-width: 78px;
+  }
+}
+
+/* Vertical: arena arriba, pulgares abajo */
+@media (max-width: 900px) and (orientation: portrait) {
+  #canvas-wrapper {
+    align-items: flex-start;
+    padding: calc(72px + env(safe-area-inset-top)) 4px 0;
+  }
+  #gameCanvas {
+    max-width: min(calc(100vw - 8px), calc(100dvh - 250px));
+    max-height: min(calc(100vw - 8px), calc(100dvh - 250px));
+    border-width: 3px;
+  }
+  .event-hud-tracker-row {
+    top: calc(46px + env(safe-area-inset-top));
+    width: max-content;
+    max-width: 96vw;
+    gap: 4px;
+  }
+  .live-leaderboard {
+    top: calc(78px + env(safe-area-inset-top));
+    right: 8px;
+  }
+  .medal-toast-container {
+    top: calc(78px + env(safe-area-inset-top));
+    left: 8px;
+  }
+}
+
+/* Apaisado: arena al centro, paneles a los costados */
+@media (max-height: 520px) and (orientation: landscape) {
+  #canvas-wrapper {
+    padding: calc(40px + env(safe-area-inset-top)) 4px 2px;
+  }
+  #gameCanvas {
+    max-width: calc(100dvh - 46px);
+    max-height: calc(100dvh - 46px);
+    border-width: 3px;
+  }
+  .event-hud-tracker-row {
+    top: auto;
+    bottom: 6px;
+  }
+  .live-leaderboard {
+    top: 46px;
+    right: calc(8px + env(safe-area-inset-right));
+  }
+  .medal-toast-container {
+    top: 46px;
+    left: calc(8px + env(safe-area-inset-left));
+    max-width: 22vw;
+  }
+}
+
+/* =========================================================================
+   LEGIBILIDAD: los textos secundarios en VT323 estaban a 6-7px (ilegibles)
+   ========================================================================= */
+.setting-help-text,
+.modal-sub-clean,
+.skin-preview-desc,
+.skin-card-req,
+.quest-item-desc,
+.quest-prog-num,
+.xproad-node-type,
+.toast-medal-desc {
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.roster-count-badge,
+.skins-count-badge {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ctrl-icon {
+  flex-shrink: 0;
+}
+
+.quest-item-header {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+@media (max-width: 700px) {
+  .copy-code-btn {
+    width: auto;
+    height: auto;
+    padding: 9px 10px;
+    font-size: 8px;
+    flex-shrink: 0;
+  }
+  .ctrl-clean-item {
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 900px), (max-height: 520px) {
+  #game-hud .arcade-btn-mini {
+    width: 30px;
+    height: 30px;
+    font-size: 11px;
+  }
+  .live-leaderboard {
+    width: 150px;
+  }
+  .leaderboard-name {
+    max-width: 100px;
+  }
+}
+
+/* Teléfonos muy angostos: controles un poco más chicos para que no se pisen */
+@media (max-width: 380px) and (orientation: portrait) {
+  .touch-stick-base {
+    left: calc(12px + env(safe-area-inset-left));
+    width: 104px;
+    height: 104px;
+  }
+  body.touch-device .touch-btn-action {
+    right: calc(10px + env(safe-area-inset-right));
+    width: 82px;
+    height: 82px;
+  }
+  body.touch-device .touch-btn-dash {
+    right: calc(98px + env(safe-area-inset-right));
+    width: 66px;
+    height: 66px;
+  }
+}
+
+.leaderboard-row {
+  gap: 6px;
+}
+
+.leaderboard-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.leaderboard-time {
+  flex-shrink: 0;
 }

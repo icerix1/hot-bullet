@@ -16,7 +16,7 @@ Un juego arcade multijugador retro con estética cyberpunk/synthwave, física de
 | **Dash (Evasión Rápida)** | `Barra Espaciadora` | Botón A |
 | **Disparar / Tackle** | `F` o `Enter` | Botón X / Gatillo R1 |
 
-**Celular / Tablet (táctil):** joystick flotante en la mitad izquierda de la pantalla (empujarlo a fondo activa el sprint), botón **DASH** y botón **🔥** para disparar / tackle (mantenerlo 2 s con la bala carga el boomerang).
+**Celular / Tablet (táctil):** joystick flotante en la mitad izquierda de la pantalla (empujarlo a fondo activa el sprint), botón **DASH** y botón de acción (tackle sin bala, disparo con bala; mantenerlo 2 s con la bala carga el boomerang). Los botones muestran el cooldown restante; en escritorio aparecen abajo a la izquierda como indicadores.
 
 ---
 

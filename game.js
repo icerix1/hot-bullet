@@ -48,6 +48,9 @@
       lobby_players_title: 'JUGADORES EN LA SALA',
       lobby_roster_tip: '💡 Puedes cambiar la cantidad de jugadores en cualquier momento antes de iniciar.',
       lobby_back_btn: '⬅ VOLVER AL MENÚ',
+      copy_btn: 'COPIAR',
+      fill_bots_label: '🤖 LLENAR CON BOTS:',
+      fill_bots_desc: 'Actívalo para completar los espacios vacíos con bots.',
       lobby_start_btn: '🔥 ¡INICIAR COMBATE!',
       overheat_5: '5 Segundos (Pánico Total)',
       overheat_10: '10 Segundos (Clásico)',
@@ -240,6 +243,9 @@
       lobby_players_title: 'PLAYERS IN ROOM',
       lobby_roster_tip: '💡 You can change the player count anytime before launching.',
       lobby_back_btn: '⬅ BACK TO MENU',
+      copy_btn: 'COPY',
+      fill_bots_label: '🤖 FILL WITH BOTS:',
+      fill_bots_desc: 'Turn on to fill the empty slots with bots.',
       lobby_start_btn: '🔥 START BATTLE!',
       overheat_5: '5 Seconds (Total Panic)',
       overheat_10: '10 Seconds (Classic)',
@@ -1273,10 +1279,12 @@
     let seed = 0;
     for (let i = 0; i < today.length; i++) seed += today.charCodeAt(i);
 
-    const shuffled = [...DAILY_QUEST_TEMPLATES].sort((a, b) => {
-      return ((seed * 9301 + 49297) % 233280) - 116640;
-    });
-    return shuffled.slice(0, 3);
+    // Rotación determinista por día (el sort anterior no mezclaba: siempre daba las mismas 3)
+    const n = DAILY_QUEST_TEMPLATES.length;
+    const start = seed % n;
+    const picked = [];
+    for (let i = 0; i < Math.min(3, n); i++) picked.push(DAILY_QUEST_TEMPLATES[(start + i) % n]);
+    return picked;
   }
 
   function addQuestProgress(questId, amount) {
@@ -1306,13 +1314,13 @@
           <span class="quest-item-title">${q.title}</span>
           <span class="quest-item-xp">+${q.xp} XP</span>
         </div>
-        <div style="font-size:7px; color:#8899aa; font-family:'VT323',monospace;">${q.desc}</div>
+        <div class="quest-item-desc" style="color:#8899aa; font-family:'VT323',monospace;">${q.desc}</div>
         <div class="quest-item-progress-row">
           <div class="quest-prog-bar-bg">
             <div class="quest-prog-bar-fill" style="width: ${percent}%;"></div>
           </div>
           <span class="quest-prog-num">${current} / ${q.target}</span>
-          ${isClaimed ? '<span style="font-size:7px; color:#76ff03;">✓ RECLAMADA</span>' :
+          ${isClaimed ? '<span style="font-size:8px; color:#76ff03;">✓ RECLAMADA</span>' :
             `<button class="btn-claim-reward" ${isCompleted ? '' : 'disabled'}>RECLAMAR</button>`}
         </div>
       `;
@@ -1332,7 +1340,7 @@
     // Recompensas de tiempo jugado
     if (playtimeRewardsList) {
       playtimeRewardsList.innerHTML = '';
-      const totalSecs = (window.authManager && window.authManager.currentUser) ? (window.authManager.currentUser.time_played_seconds || 0) : 0;
+      const totalSecs = window.authManager ? (window.authManager.totalSecondsPlayed || 0) : 0;
       if (playtimeTotalDisplay) {
         const m = Math.floor(totalSecs / 60);
         playtimeTotalDisplay.innerText = `${m} min`;
@@ -1355,7 +1363,7 @@
               <div class="quest-prog-bar-fill" style="width: ${percent}%;"></div>
             </div>
             <span class="quest-prog-num">${Math.min(m.seconds, totalSecs)}s / ${m.seconds}s</span>
-            ${isClaimed ? '<span style="font-size:7px; color:#76ff03;">✓ RECLAMADA</span>' :
+            ${isClaimed ? '<span style="font-size:8px; color:#76ff03;">✓ RECLAMADA</span>' :
               `<button class="btn-claim-reward" ${isCompleted ? '' : 'disabled'}>RECLAMAR</button>`}
           </div>
         `;
@@ -1408,9 +1416,9 @@
           </div>
         </div>
         <div>
-          ${isClaimed ? '<span style="font-size:7px; color:#76ff03; font-weight:bold;">✓ RECLAMADO</span>' :
+          ${isClaimed ? '<span style="font-size:8px; color:#76ff03; font-weight:bold;">✓ RECLAMADO</span>' :
             (isReached ? `<button class="btn-claim-reward pulse-anim">RECLAMAR</button>` :
-              `<span style="font-size:7px; color:#667788;">🔒 BLOQUEADO</span>`)}
+              `<span style="font-size:8px; color:#667788;">🔒 BLOQUEADO</span>`)}
         </div>
       `;
 
@@ -1515,12 +1523,29 @@
   const activeKeys = new Set();
   window.addEventListener('keydown', (e) => {
     activeKeys.add(e.code);
-    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'].includes(e.code) && gameState === 'PLAYING') {
-      e.preventDefault();
+    // En partida, Espacio/Enter/flechas son teclas de juego: no deben hacer scroll
+    // ni volver a "clickear" un botón del HUD que haya quedado con foco.
+    const inMatchNow = gameState === 'PLAYING' || gameState === 'PAUSED';
+    if (['Space', 'Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'].includes(e.code) && inMatchNow) {
+      const tag = e.target && e.target.tagName;
+      if (gameState === 'PLAYING' || (tag !== 'BUTTON' && tag !== 'SELECT' && tag !== 'INPUT')) e.preventDefault();
     }
-    if (e.code === 'KeyP' || e.code === 'Escape') togglePause();
+    if ((e.code === 'KeyP' || e.code === 'Escape') && !e.repeat) togglePause();
   });
-  window.addEventListener('keyup', (e) => activeKeys.delete(e.code));
+  window.addEventListener('keyup', (e) => {
+    activeKeys.delete(e.code);
+    if ((e.code === 'Space' || e.code === 'Enter') && gameState === 'PLAYING') e.preventDefault();
+  });
+  // Al perder el foco (Alt-Tab, cambio de pestaña) se sueltan las teclas y se pausa:
+  // antes el jugador seguía corriendo solo al volver.
+  const releaseInputsAndPause = () => {
+    activeKeys.clear();
+    if (typeof resetTouchInput === 'function') resetTouchInput();
+    if (gameState === 'PLAYING') togglePause();
+  };
+  window.addEventListener('blur', releaseInputsAndPause);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) releaseInputsAndPause(); });
+  document.querySelectorAll('#game-hud button').forEach(b => b.addEventListener('click', () => b.blur()));
 
   // =========================================================================
   // CONTROLES TÁCTILES (CELULAR / TABLET): JOYSTICK FLOTANTE + DASH + ACCIÓN
@@ -1611,12 +1636,82 @@
     touchControlsEl.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
+  // Los botones de habilidad se muestran siempre en partida: en táctil son pulsables,
+  // en escritorio funcionan como indicadores de cooldown con la tecla asociada.
+  let inMatchClassApplied = false;
   function syncTouchControls() {
-    const shouldShow = isTouchDevice && gameState === 'PLAYING';
-    if (shouldShow === touchControlsVisible || !touchControlsEl) return;
-    touchControlsVisible = shouldShow;
-    touchControlsEl.classList.toggle('hidden', !shouldShow);
-    if (!shouldShow) resetTouchInput();
+    const inMatch = gameState === 'PLAYING' || gameState === 'PAUSED';
+    if (inMatch !== inMatchClassApplied) {
+      inMatchClassApplied = inMatch;
+      document.body.classList.toggle('in-match', inMatch);
+    }
+    const shouldShow = gameState === 'PLAYING';
+    if (shouldShow !== touchControlsVisible && touchControlsEl) {
+      touchControlsVisible = shouldShow;
+      touchControlsEl.classList.toggle('hidden', !shouldShow);
+      if (!shouldShow) resetTouchInput();
+    }
+    if (shouldShow) updateAbilityButtons();
+  }
+
+  // =========================================================================
+  // COOLDOWNS VISIBLES EN LOS BOTONES (DASH / TACKLE / CARGA BOOMERANG)
+  // Solo toca el DOM cuando el valor mostrado cambia (cero reflows por frame).
+  // =========================================================================
+  const dashBtnEl = document.getElementById('touch-btn-dash');
+  const actionBtnEl = document.getElementById('touch-btn-action');
+  const dashLabelEl = document.getElementById('touch-dash-label');
+  const actionLabelEl = document.getElementById('touch-action-label');
+  const actionIconEl = document.getElementById('touch-action-icon');
+  const abilityUiCache = { dashCd: -1, dashText: '', actCd: -1, actText: '', actIcon: '', actMode: '' };
+
+  function setAbilityVar(el, cacheKey, name, frac) {
+    const v = Math.round(Math.max(0, Math.min(1, frac)) * 50) / 50;
+    if (abilityUiCache[cacheKey] === v) return;
+    abilityUiCache[cacheKey] = v;
+    el.style.setProperty(name, v);
+    el.classList.toggle('on-cooldown', v > 0);
+  }
+
+  function updateAbilityButtons() {
+    const me = players[0];
+    if (!me || !dashBtnEl || !actionBtnEl) return;
+
+    // DASH
+    const dashTotal = matchConfig.dashCooldown || 1.5;
+    const dashLeft = Math.max(0, me.dashCooldown);
+    setAbilityVar(dashBtnEl, 'dashCd', '--cd', dashLeft / dashTotal);
+    const dashText = dashLeft > 0.05 ? dashLeft.toFixed(1) : 'DASH';
+    if (dashText !== abilityUiCache.dashText) { abilityUiCache.dashText = dashText; dashLabelEl.innerText = dashText; }
+
+    // ACCIÓN: con bala dispara (o carga boomerang), sin bala embiste
+    let mode, icon, text, frac = 0;
+    if (me.hasBullet) {
+      if (me.isChargingBoomerang && !me.hasUsedBoomerangThisHold) {
+        const charge = Math.min(1, me.boomerangCharge / 2.0);
+        mode = charge >= 1 ? 'ready' : 'charging';
+        icon = '🪃';
+        text = charge >= 1 ? (currentLang === 'es' ? '¡SOLTAR!' : 'RELEASE!') : `${Math.round(charge * 100)}%`;
+        frac = 1 - charge;
+      } else {
+        mode = 'shoot'; icon = '🔥';
+        text = currentLang === 'es' ? 'DISPARAR' : 'SHOOT';
+      }
+    } else {
+      const tackleLeft = Math.max(0, me.tackleCooldown);
+      mode = 'tackle'; icon = '💥';
+      frac = tackleLeft / 1.1;
+      text = tackleLeft > 0.05 ? tackleLeft.toFixed(1) : 'TACKLE';
+    }
+    setAbilityVar(actionBtnEl, 'actCd', '--cd', frac);
+    if (text !== abilityUiCache.actText) { abilityUiCache.actText = text; actionLabelEl.innerText = text; }
+    if (icon !== abilityUiCache.actIcon) { abilityUiCache.actIcon = icon; actionIconEl.innerText = icon; }
+    if (mode !== abilityUiCache.actMode) {
+      abilityUiCache.actMode = mode;
+      actionBtnEl.classList.toggle('mode-shoot', mode === 'shoot');
+      actionBtnEl.classList.toggle('mode-charging', mode === 'charging');
+      actionBtnEl.classList.toggle('mode-ready', mode === 'ready');
+    }
   }
 
   // =========================================================================
@@ -1708,6 +1803,16 @@
   }
 
   let activeToastSlot = 0;
+  function hideAllMedalToasts() {
+    for (let i = 0; i < 3; i++) {
+      const toast = document.getElementById(`toast-slot-${i}`);
+      if (!toast) continue;
+      clearTimeout(toast._hideTimer);
+      clearTimeout(toast._hideTimer2);
+      toast.classList.add('hidden');
+    }
+  }
+
   function triggerMedalToast(icon, title, desc) {
     window.audioEngine.playMedalFanfare();
     window.audioEngine.speakArcade(title, currentLang);
@@ -1728,11 +1833,14 @@
     toast.style.opacity = '1';
     toast.style.transform = 'translateY(0) scale(1)';
 
-    setTimeout(() => {
+    // Cancelar el ocultado pendiente de un uso anterior de este mismo slot
+    clearTimeout(toast._hideTimer);
+    clearTimeout(toast._hideTimer2);
+    toast._hideTimer = setTimeout(() => {
       toast.style.transition = 'opacity 0.35s ease, transform 0.35s ease';
       toast.style.opacity = '0';
       toast.style.transform = 'translateY(-15px) scale(0.85)';
-      setTimeout(() => toast.classList.add('hidden'), 350);
+      toast._hideTimer2 = setTimeout(() => toast.classList.add('hidden'), 350);
     }, 2400);
   }
 
@@ -2056,7 +2164,7 @@
         }
       }
 
-      const speedMult = (currentEvent === 'HYPER' ? 2.2 : (currentEvent === 'RAILGUN' ? 1.7 : 1.0)) * matchConfig.bulletSpeedMult;
+      const speedMult = currentEvent === 'HYPER' ? 2.2 : (currentEvent === 'RAILGUN' ? 1.7 : 1.0);
       this.x += this.vx * speedMult * dt;
       this.y += this.vy * speedMult * dt;
 
@@ -2186,6 +2294,8 @@
 
               // Iniciar retorno de la bala hacia el lanzador
               this.isReturning = true;
+              this.immunePlayer = p;
+              this.immunityTimer = 0.6;
               break;
             }
           }
@@ -2215,8 +2325,9 @@
 
       player.hasBullet = true;
       player.bulletsPossessedCount++;
-      this.holdTimer = matchConfig.overheatDuration;
-      this.maxHoldTimer = matchConfig.overheatDuration;
+      const overheatSecs = currentEvent === 'HOT_POTATO' ? Math.min(3.5, matchConfig.overheatDuration) : matchConfig.overheatDuration;
+      this.holdTimer = overheatSecs;
+      this.maxHoldTimer = overheatSecs;
       this.lastTickSec = Math.ceil(this.holdTimer);
       this.immunePlayer = null;
       fakeBullets = [];
@@ -2262,6 +2373,7 @@
       this.isBoomerang = true;
       this.boomerangOrigin = shooter;
       this.isReturning = false;
+      if (shooter.role === 'human') addQuestProgress('boomerang', 1);
       this.immunePlayer = shooter;
       this.immunityTimer = 0.3;
 
@@ -2463,6 +2575,7 @@
       createExplosion(this.x, this.y, '#00f0ff', 8, 130);
 
       if (this.role === 'human') {
+        addQuestProgress('dashes', 1);
         let nearThreat = false;
         for (let i = 0; i < players.length; i++) {
           const o = players[i];
@@ -2694,7 +2807,7 @@
         actionPressed = bi.action; sprintPressed = bi.sprint; dashPressed = bi.dash;
       }
 
-      if (currentEvent === 'INVERT') { moveX = -moveX; moveY = -moveY; }
+      if (currentEvent === 'INVERT' && this.role === 'human') { moveX = -moveX; moveY = -moveY; }
 
       if (dashPressed) this.executeDash();
 
@@ -2713,7 +2826,7 @@
       if (this.turboTimer > 0) baseSpeed *= 1.25;
 
       const accel = this.isDashing ? 1400 : (this.isTackling ? 1100 : (this.isSprinting ? 950 : 750));
-      const maxSpeed = (this.isDashing ? 820 : (this.isTackling ? 680 : baseSpeed)) * matchConfig.playerSpeedMult;
+      const maxSpeed = this.isDashing ? 820 * matchConfig.playerSpeedMult : (this.isTackling ? 680 * matchConfig.playerSpeedMult : baseSpeed);
 
       const moveMag = Math.hypot(moveX, moveY);
       if (moveMag > 0.1) {
@@ -2731,7 +2844,10 @@
       // TIRO NORMAL VS TIRO BOOMERANG CARGADO (MANTENER 2s CON LA BALA)
       // =========================================================================
       if (this.hasBullet) {
-        if (actionPressed) {
+        if (actionPressed && this.role === 'bot') {
+          // Los bots disparan al instante (antes "cargaban" hasta sobrecalentarse)
+          bullet.shoot(this.aimAngle);
+        } else if (actionPressed) {
           if (!this.hasUsedBoomerangThisHold) {
             this.isChargingBoomerang = true;
             this.boomerangCharge += dt;
@@ -3168,6 +3284,9 @@
     canvas.width = 1000;
     canvas.height = 1000;
 
+    // En pantallas chicas el canvas se ve muy reducido: acercar la cámara para que todo sea legible
+    const canvasCssSize = canvas.getBoundingClientRect().width || 1000;
+    camera.zoom = canvasCssSize < 560 ? 1.9 : 1.35;
     camera.x = ARENA_SIZE / 2;
     camera.y = ARENA_SIZE / 2;
     camera.targetX = camera.x;
@@ -3277,13 +3396,13 @@
           // Notificación de medallas en vivo
           if (!matchStats.firstStealOccurred) {
             matchStats.firstStealOccurred = true;
-            triggerMedalToast('🥇', t('medal_first_steal'), t('medal_first_steal_desc'));
+            if (p2.role === 'human') triggerMedalToast('🥇', t('medal_first_steal'), t('medal_first_steal_desc'));
           }
-          if (timeRemaining <= 5.0 && !medalsAwarded.clutch) {
+          if (p2.role === 'human' && timeRemaining <= 5.0 && !medalsAwarded.clutch) {
             medalsAwarded.clutch = true;
             triggerMedalToast('🔥', t('medal_clutch'), t('medal_clutch_desc'));
           }
-          if (isP2Dash && !medalsAwarded.sniperDash) {
+          if (p2.role === 'human' && isP2Dash && !medalsAwarded.sniperDash) {
             medalsAwarded.sniperDash = true;
             triggerMedalToast('⚡', t('medal_sniper_dash'), t('medal_sniper_dash_desc'));
           }
@@ -3326,13 +3445,13 @@
 
           if (!matchStats.firstStealOccurred) {
             matchStats.firstStealOccurred = true;
-            triggerMedalToast('🥇', t('medal_first_steal'), t('medal_first_steal_desc'));
+            if (p1.role === 'human') triggerMedalToast('🥇', t('medal_first_steal'), t('medal_first_steal_desc'));
           }
-          if (timeRemaining <= 5.0 && !medalsAwarded.clutch) {
+          if (p1.role === 'human' && timeRemaining <= 5.0 && !medalsAwarded.clutch) {
             medalsAwarded.clutch = true;
             triggerMedalToast('🔥', t('medal_clutch'), t('medal_clutch_desc'));
           }
-          if (isP1Dash && !medalsAwarded.sniperDash) {
+          if (p1.role === 'human' && isP1Dash && !medalsAwarded.sniperDash) {
             medalsAwarded.sniperDash = true;
             triggerMedalToast('⚡', t('medal_sniper_dash'), t('medal_sniper_dash_desc'));
           }
@@ -3381,7 +3500,7 @@
   }
 
   function checkGameEvents(dt) {
-    if (suddenDeath) return;
+    if (suddenDeath && !currentEvent) return;
 
     if (currentEvent) {
       eventTimer -= dt;
@@ -3466,6 +3585,7 @@
       case 'HOT_POTATO':
         title = t('event_hot_potato_title');
         desc = t('event_hot_potato_desc');
+        if (bullet.holder) bullet.holdTimer = Math.min(bullet.holdTimer, 3.5);
         break;
       case 'METEOR_STORM':
         title = t('event_meteor_title');
@@ -3766,7 +3886,7 @@
     // Power-ups
     for (let i = 0; i < activePowerUps.length; i++) {
       const pu = activePowerUps[i];
-      mctx.fillStyle = pu.color;
+      mctx.fillStyle = '#b537f2';
       mctx.beginPath();
       mctx.arc(pu.x * scale, pu.y * scale, 3, 0, Math.PI * 2);
       mctx.fill();
@@ -3779,7 +3899,7 @@
       const px = p.x * scale;
       const py = p.y * scale;
 
-      if (p.isHuman) {
+      if (p.role === 'human') {
         // Jugador Humano: Círculo amarillo neón pulsante con centro blanco
         mctx.fillStyle = '#ffe600';
         mctx.beginPath();
@@ -3872,7 +3992,7 @@
     for (let i = activeDecoys.length - 1; i >= 0; i--) {
       const d = activeDecoys[i];
       d.update(effectiveDt);
-      if (!d.active) activeDecoys.splice(i, 1);
+      if (d.life <= 0) activeDecoys.splice(i, 1);
     }
 
     // Evento RING OF FIRE: reducción progresiva del radio
@@ -3977,6 +4097,7 @@
         bullet.holder.xpHoldAccumulator = (bullet.holder.xpHoldAccumulator || 0) + effectiveDt;
         if (bullet.holder.xpHoldAccumulator >= 1.0) {
           bullet.holder.xpHoldAccumulator -= 1.0;
+          addQuestProgress('hold_time', 1);
           addDopamineXP(2, 'RETENCIÓN');
         }
       }
@@ -4167,12 +4288,16 @@
     currentEvent = null;
     fakeBullets = [];
     nextEventIn = 18;
+    // Reiniciar a mitad de partida no debe perder el tiempo jugado acumulado
+    if (matchPlaytimeAccumulator > 0) window.authManager.addPlaytime(matchPlaytimeAccumulator);
     matchPlaytimeAccumulator = 0;
+    hideAllMedalToasts();
     roundTimerEl.innerText = roundDuration;
 
     matchStats.firstStealOccurred = false;
     matchStats.bulletTimeTriggered = false;
     medalsAwarded.firstSteal = false;
+    medalsAwarded.onFire = false;
     medalsAwarded.untouchable = false;
     medalsAwarded.clutch = false;
     medalsAwarded.sniperDash = false;
@@ -4507,6 +4632,13 @@
     matchConfig.selectedMap = e.target.value;
   });
 
+  if (selectDuration) {
+    selectDuration.addEventListener('change', (e) => {
+      matchConfig.roundDuration = parseInt(e.target.value, 10) || 60;
+      if (selectLobbyDuration) selectLobbyDuration.value = matchConfig.roundDuration;
+    });
+  }
+
   selectLobbyDuration.addEventListener('change', (e) => {
     matchConfig.roundDuration = parseInt(e.target.value, 10);
     selectDuration.value = matchConfig.roundDuration;
@@ -4534,6 +4666,12 @@
     eventAlertBox.classList.add('hidden');
     menuScreen.classList.remove('hidden');
     window.audioEngine.stopBGM();
+    document.body.classList.remove('bullet-time-active');
+    if (liveLeaderboardEl) liveLeaderboardEl.classList.add('hidden');
+    fightBannerEl.classList.add('hidden');
+    const screenAlertEl = document.getElementById('screen-alert');
+    if (screenAlertEl) screenAlertEl.classList.add('hidden');
+    hideAllMedalToasts();
 
     if (matchPlaytimeAccumulator > 0) {
       window.authManager.addPlaytime(matchPlaytimeAccumulator);

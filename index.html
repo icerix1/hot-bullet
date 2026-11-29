@@ -31,7 +31,7 @@
           <span id="players-alive-badge" class="hud-players-tag">20 JUGADORES</span>
           <span id="map-name-badge" class="hud-map-tag">MAPA: CYBER LABYRINTH</span>
         </div>
-        <span id="bullet-holder-name" class="hud-value glowing" data-i18n="bullet_free">¡BALA LIBRE!</span>
+        <span id="bullet-holder-name" class="hud-value glowing">¡BALA LIBRE!</span>
       </div>
 
       <div class="hud-box controls-hint-box">
@@ -50,7 +50,7 @@
     <div class="event-hud-tracker-row">
       <div id="next-event-badge" class="next-event-badge">
         <span class="next-event-icon">⏱️</span>
-        <span id="next-event-countdown-text" data-i18n="next_event_countdown">PRÓXIMO EVENTO EN: 20s</span>
+        <span id="next-event-countdown-text">PRÓXIMO EVENTO EN: 20s</span>
       </div>
       <div id="event-hud-banner" class="hud-event-banner hidden">
         <span id="event-hud-text">⚠️ ¡EVENTO!</span>
@@ -126,8 +126,18 @@
           <div id="touch-stick-knob" class="touch-stick-knob"></div>
         </div>
       </div>
-      <button type="button" id="touch-btn-dash" class="touch-btn touch-btn-dash">DASH</button>
-      <button type="button" id="touch-btn-action" class="touch-btn touch-btn-action">🔥</button>
+      <button type="button" id="touch-btn-dash" class="touch-btn touch-btn-dash" aria-label="Dash">
+        <span class="touch-btn-cd"></span>
+        <span class="touch-btn-icon">💨</span>
+        <span class="touch-btn-label" id="touch-dash-label">DASH</span>
+        <span class="touch-btn-key">ESPACIO</span>
+      </button>
+      <button type="button" id="touch-btn-action" class="touch-btn touch-btn-action" aria-label="Disparar / Tackle">
+        <span class="touch-btn-cd"></span>
+        <span class="touch-btn-icon" id="touch-action-icon">💥</span>
+        <span class="touch-btn-label" id="touch-action-label">TACKLE</span>
+        <span class="touch-btn-key">F</span>
+      </button>
     </div>
 
     <!-- Menú Principal Ultra Limpio -->
