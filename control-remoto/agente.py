@@ -12,6 +12,7 @@ import argparse
 import asyncio
 import base64
 import hmac
+import ipaddress
 import io
 import json
 import math
@@ -397,6 +398,44 @@ def ip_local():
         s.close()
 
 
+def ip_tailscale():
+    """Direccion de esta PC dentro de la red privada de Tailscale."""
+    exe = shutil.which("tailscale")
+    if not exe:
+        candidatos = [
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tailscale" / "tailscale.exe",
+            Path("/Applications/Tailscale.app/Contents/MacOS/Tailscale"),
+        ]
+        exe = next((str(c) for c in candidatos if c.exists()), None)
+    if not exe:
+        raise RuntimeError("No se encontro Tailscale en esta PC. Instalalo desde "
+                           "https://tailscale.com/download e inicia sesion.")
+    try:
+        r = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True, timeout=15)
+        ip = r.stdout.strip().splitlines()[0].strip()
+        ipaddress.IPv4Address(ip)
+    except Exception:
+        raise RuntimeError("Tailscale esta instalado pero no conectado. Abrilo, inicia sesion "
+                           "y volve a intentar.") from None
+    return ip
+
+
+def clave_fija(renovar):
+    """Clave que se conserva entre inicios, guardada en clave.txt junto al agente."""
+    archivo = BASE / "clave.txt"
+    if not renovar and archivo.exists():
+        clave = archivo.read_text(encoding="utf-8").strip()
+        if len(clave) >= 24:
+            return clave
+    clave = secrets.token_urlsafe(24)
+    archivo.write_text(clave + "\n", encoding="utf-8")
+    try:
+        archivo.chmod(0o600)
+    except OSError:
+        pass
+    return clave
+
+
 def mostrar_qr(enlace):
     """Abre en el navegador de la PC una pagina con el QR. Devuelve la ruta del archivo."""
     img = qrcode.make(enlace, box_size=8, border=3)
@@ -419,7 +458,11 @@ def mostrar_qr(enlace):
 
 
 async def principal(args):
-    token = secrets.token_urlsafe(24)
+    if args.tailscale:
+        ip_ts = ip_tailscale()
+        token = clave_fija(args.nueva_clave)
+    else:
+        token = secrets.token_urlsafe(24)
     agente = Agente(token)
     app = web.Application()
     app.router.add_get("/", agente.pagina)
@@ -429,7 +472,14 @@ async def principal(args):
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind(("0.0.0.0" if args.local else "127.0.0.1", args.puerto))
+    try:
+        if args.tailscale:  # solo escucha en la red privada, no en el WiFi ni en internet
+            sock.bind((ip_ts, args.puerto or 8765))
+        else:
+            sock.bind(("0.0.0.0" if args.local else "127.0.0.1", args.puerto))
+    except OSError as e:
+        raise RuntimeError(f"No se pudo abrir el puerto: {e}. Puede que el agente ya este abierto "
+                           "en otra ventana.") from None
     puerto = sock.getsockname()[1]
     await web.SockSite(runner, sock).start()
 
@@ -440,9 +490,13 @@ async def principal(args):
     def anunciar(base):
         enlace = f"{base}/#{token}"
         print("\n" + "=" * 64)
-        print(" Control remoto listo." + (" (solo red WiFi local)" if args.local else ""))
+        modo = " (red privada Tailscale)" if args.tailscale else " (solo red WiFi local)" if args.local else ""
+        print(" Control remoto listo." + modo)
         print(" Abri este enlace en el celular:\n")
         print(" " + enlace + "\n")
+        if args.tailscale:
+            print(" Este enlace es fijo: guardalo en el celular. Solo funciona con")
+            print(" Tailscale conectado en el celular.")
         print(" Quien tenga el enlace puede manejar esta PC. No lo compartas.")
         print(" Para cortar: cerra esta ventana o apreta Ctrl+C.")
         print("=" * 64 + "\n")
@@ -450,7 +504,9 @@ async def principal(args):
             archivos_qr.append(mostrar_qr(enlace))
 
     try:
-        if args.local:
+        if args.tailscale:
+            anunciar(f"http://{ip_ts}:{puerto}")
+        elif args.local:
             anunciar(f"http://{ip_local()}:{puerto}")
         else:
             print("Abriendo tunel a internet...")
@@ -510,6 +566,10 @@ def main():
     p = argparse.ArgumentParser(description="Agente de control remoto para la PC.")
     p.add_argument("--local", action="store_true",
                    help="No usar internet: solo dispositivos en la misma red WiFi.")
+    p.add_argument("--tailscale", action="store_true",
+                   help="Usar la red privada de Tailscale: direccion y clave fijas, sin Cloudflare.")
+    p.add_argument("--nueva-clave", action="store_true",
+                   help="Con --tailscale: generar una clave nueva (el enlace anterior deja de servir).")
     p.add_argument("--puerto", type=int, default=0, help="Puerto local (por defecto, uno libre).")
     p.add_argument("--sin-qr", action="store_true", help="No abrir la pagina con el codigo QR.")
     args = p.parse_args()

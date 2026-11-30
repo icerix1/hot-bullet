@@ -32,6 +32,23 @@ hay que permitirlo.
 En Linux o macOS: `./iniciar.sh`. En macOS hay que darle a la terminal los
 permisos de *Grabación de pantalla* y *Accesibilidad*.
 
+### Dirección fija con Tailscale (sin Cloudflare)
+
+[Tailscale](https://tailscale.com/download) es una red privada gratuita entre
+tus propios dispositivos. Con este modo el enlace **no cambia nunca** y la PC
+no queda expuesta a internet.
+
+1. Instalar Tailscale en la PC y en el celular, e iniciar sesión en los dos
+   con **la misma cuenta**.
+2. En la PC, hacer doble clic en **`iniciar-tailscale.bat`**.
+3. Escanear el QR una sola vez y guardar la página en los favoritos o en la
+   pantalla de inicio del celular. Sirve para siempre.
+
+El celular tiene que tener Tailscale conectado para entrar. La clave del
+enlace se guarda en `clave.txt`; para cambiarla (por ejemplo, si el enlace se
+filtró) usar `iniciar-tailscale.bat --nueva-clave`. Windows puede pedir
+permiso de firewall la primera vez: hay que aceptarlo.
+
 ### Solo en la red WiFi (sin internet)
 
 `iniciar.bat --local` no usa el túnel: sirve únicamente a los dispositivos
@@ -65,8 +82,8 @@ Botones de abajo:
   se puede apagar). En una notebook, cerrar la tapa o quedarse sin batería la
   suspende igual, salvo que se cambie en la configuración de energía de Windows.
 - **El celular no apaga la pantalla** mientras la página está a la vista. Esto
-  funciona con el enlace por internet (HTTPS); con `--local` el navegador no lo
-  permite.
+  funciona con el enlace por internet (HTTPS); con Tailscale o `--local` el
+  navegador no lo permite.
 - Si la conexión se corta (cambio de app, bloqueo manual, falla de internet),
   la página **se reconecta sola** al volver.
 
@@ -86,8 +103,7 @@ Botones de abajo:
 - La dirección del túnel gratuito cambia en cada inicio; hay que escanear el QR
   de nuevo. Si el túnel se cae, el agente abre otro solo, pero la dirección
   también cambia y hay que escanear el QR nuevo desde la PC. Una dirección
-  fija requiere una cuenta y un dominio en Cloudflare, o una red privada tipo
-  Tailscale usando `--local`.
+  fija se consigue con el modo Tailscale (ver arriba).
 - La imagen son capturas JPEG (hasta unas 12 por segundo): sirve para trabajar,
   no para video ni juegos. No transmite sonido.
 - No puede enviar Ctrl+Alt+Supr ni manejar la pantalla de bloqueo o los
