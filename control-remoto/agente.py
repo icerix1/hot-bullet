@@ -11,6 +11,7 @@ Cloudflare (cloudflared). Con --local solo queda disponible en la red WiFi.
 import argparse
 import asyncio
 import base64
+import fractions
 import hmac
 import ipaddress
 import io
@@ -58,11 +59,29 @@ from pynput.keyboard import Key
 from pynput.mouse import Button
 from pynput.mouse import Controller as Mouse
 
+try:  # video en tiempo real (opcional): si falta, se usan solo imagenes JPEG
+    import aiortc.codecs.h264 as _h264
+    import aiortc.codecs.vpx as _vpx
+    import av
+    from aiortc import (RTCConfiguration, RTCIceServer, RTCPeerConnection,
+                        RTCSessionDescription, VideoStreamTrack)
+
+    # Los limites de fabrica son bajos para texto de pantalla.
+    for _codec in (_vpx, _h264):
+        _codec.DEFAULT_BITRATE = 2_000_000
+        _codec.MAX_BITRATE = 6_000_000
+    HAY_VIDEO = True
+except Exception:
+    VideoStreamTrack = object
+    HAY_VIDEO = False
+
 BASE = Path(__file__).resolve().parent
 WEB = BASE / "web"
 
 CALIDADES = {"low": (960, 35), "mid": (1280, 50), "high": (1920, 70)}
 FPS_MAX = 12
+FPS_VIDEO = 24
+STUN = "stun:stun.l.google.com:19302"
 
 TECLAS = {
     "enter": Key.enter, "esc": Key.esc, "tab": Key.tab, "backspace": Key.backspace,
@@ -116,6 +135,61 @@ class Pantalla:
         salida = io.BytesIO()
         img.save(salida, "JPEG", quality=calidad)
         return salida.getvalue(), firma, mon
+
+
+    def capturar_video(self, indice, ancho_max, firma_previa):
+        """Devuelve (imagen PIL de lados pares, firma). imagen es None si no cambio nada."""
+        mons = self.monitores()
+        mon = mons[max(0, min(indice, len(mons) - 1))]
+        toma = self._mss().grab(mon)
+        crudo = toma.bgra
+        firma = (zlib.adler32(crudo), indice, ancho_max)
+        if firma == firma_previa:
+            return None, firma
+        img = Image.frombytes("RGB", toma.size, crudo, "raw", "BGRX")
+        ancho = min(img.width, ancho_max)
+        alto = round(img.height * ancho / img.width)
+        ancho, alto = max(2, ancho - ancho % 2), max(2, alto - alto % 2)
+        if (ancho, alto) != img.size:
+            img = img.resize((ancho, alto), Image.BILINEAR)
+        return img, firma
+
+
+class PistaPantalla(VideoStreamTrack):
+    """Pista de video WebRTC con la pantalla."""
+
+    def __init__(self, agente, estado):
+        super().__init__()
+        self.agente = agente
+        self.estado = estado
+        self.firma = None
+        self.cuadro = None
+        self.inicio = None
+        self.intento = 0.0   # ultima captura
+        self.enviado = 0.0   # ultimo cuadro entregado
+
+    async def recv(self):
+        if self.inicio is None:
+            self.inicio = time.monotonic()
+        while True:
+            falta = self.intento + 1 / FPS_VIDEO - time.monotonic()
+            if falta > 0:
+                await asyncio.sleep(falta)
+            self.intento = time.monotonic()
+            ancho = CALIDADES[self.estado["calidad"]][0]
+            img, self.firma = await self.agente._captura(
+                self.agente.pantalla.capturar_video, self.estado["mon"], ancho, self.firma)
+            if img is not None:
+                self.cuadro = img
+                break
+            # Pantalla quieta: repetir el ultimo cuadro solo 4 veces por segundo.
+            if self.cuadro is not None and time.monotonic() - self.enviado >= 0.25:
+                break
+        self.enviado = time.monotonic()
+        cuadro = av.VideoFrame.from_image(self.cuadro)
+        cuadro.pts = int((self.enviado - self.inicio) * 90000)
+        cuadro.time_base = fractions.Fraction(1, 90000)
+        return cuadro
 
 
 class Entrada:
@@ -186,8 +260,9 @@ class Entrada:
 
 
 class Agente:
-    def __init__(self, token):
+    def __init__(self, token, stun=False):
         self.token = token
+        self.stun = stun
         self.pantalla = Pantalla()
         self.entrada = Entrada()
         self.hilo_captura = ThreadPoolExecutor(1)
@@ -227,9 +302,11 @@ class Agente:
         print(f"[{time.strftime('%H:%M:%S')}] Se conecto un dispositivo.")
 
         mons = await self._captura(self.pantalla.monitores)
-        estado = {"mon": 0, "calidad": "mid", "ack": asyncio.Event(), "geo": mons[0], "n": len(mons)}
+        estado = {"mon": 0, "calidad": "mid", "ack": asyncio.Event(), "geo": mons[0], "n": len(mons),
+                  "video": False, "pc": None, "ws": ws}
         await ws.send_json({"t": "hello", "monitors": len(mons), "mon": 0,
-                            "w": mons[0]["width"], "h": mons[0]["height"]})
+                            "w": mons[0]["width"], "h": mons[0]["height"],
+                            "video": HAY_VIDEO, "stun": STUN if self.stun else None})
         transmision = asyncio.create_task(self._transmitir(ws, estado))
         try:
             async for msg in ws:
@@ -243,11 +320,47 @@ class Agente:
                     print(f"Orden ignorada: {e!r}")
         finally:
             transmision.cancel()
+            await self._cerrar_video(estado)
             await self._entrada(self.entrada.soltar_todo)
             if self.activo is ws:
                 self.activo = None
             print(f"[{time.strftime('%H:%M:%S')}] Dispositivo desconectado.")
         return ws
+
+    async def _cerrar_video(self, estado):
+        pc, estado["pc"], estado["video"] = estado["pc"], None, False
+        if pc is not None:
+            try:
+                await pc.close()
+            except Exception:
+                pass
+
+    async def _negociar_video(self, estado, sdp):
+        """Responde la oferta WebRTC del celular con una pista de la pantalla."""
+        ws = estado["ws"]
+        await self._cerrar_video(estado)
+        servidores = [RTCIceServer(urls=STUN)] if self.stun else []
+        pc = RTCPeerConnection(RTCConfiguration(iceServers=servidores))
+        estado["pc"] = pc
+
+        @pc.on("connectionstatechange")
+        async def _cambio():
+            if pc.connectionState in ("failed", "closed") and estado["pc"] is pc:
+                await self._cerrar_video(estado)
+                if not ws.closed:
+                    await ws.send_json({"t": "rtc-off"})
+
+        try:
+            pc.addTrack(PistaPantalla(self, estado))
+            await pc.setRemoteDescription(RTCSessionDescription(sdp=sdp, type="offer"))
+            await pc.setLocalDescription(await pc.createAnswer())
+            await ws.send_json({"t": "rtc-answer", "sdp": pc.localDescription.sdp})
+        except Exception as e:
+            print(f"No se pudo iniciar el video, se sigue con imagenes: {e!r}")
+            if estado["pc"] is pc:
+                await self._cerrar_video(estado)
+            if not ws.closed:
+                await ws.send_json({"t": "rtc-off"})
 
     async def _orden(self, m, estado):
         t = m.get("t")
@@ -275,7 +388,14 @@ class Agente:
         elif t == "key":
             mods = m.get("mods") if isinstance(m.get("mods"), list) else []
             await self._entrada(e.tecla, m.get("k"), mods)
+        elif t == "rtc-offer":
+            if HAY_VIDEO and isinstance(m.get("sdp"), str):
+                asyncio.create_task(self._negociar_video(estado, m["sdp"]))
+        elif t == "rtc-stop":
+            await self._cerrar_video(estado)
         elif t == "cfg":
+            if "video" in m:  # el celular avisa cuando ya esta mostrando el video
+                estado["video"] = bool(m["video"]) and estado["pc"] is not None
             if m.get("q") in CALIDADES:
                 estado["calidad"] = m["q"]
             if "mon" in m:
@@ -287,9 +407,14 @@ class Agente:
         mon_previo = None
         while not ws.closed:
             inicio = time.monotonic()
-            ancho, calidad = CALIDADES[estado["calidad"]]
-            jpeg, firma, mon = await self._captura(
-                self.pantalla.capturar, estado["mon"], ancho, calidad, firma)
+            en_video = estado["video"]
+            if en_video:
+                mons = await self._captura(self.pantalla.monitores)
+                jpeg, firma, mon = None, None, mons[min(estado["mon"], len(mons) - 1)]
+            else:
+                ancho, calidad = CALIDADES[estado["calidad"]]
+                jpeg, firma, mon = await self._captura(
+                    self.pantalla.capturar, estado["mon"], ancho, calidad, firma)
             estado["geo"] = mon
             clave_mon = (estado["mon"], mon["width"], mon["height"])
             if clave_mon != mon_previo:
@@ -311,7 +436,7 @@ class Agente:
                     await asyncio.wait_for(estado["ack"].wait(), 5)
                 except asyncio.TimeoutError:
                     pass
-            resto = 1 / FPS_MAX - (time.monotonic() - inicio)
+            resto = 1 / (30 if en_video else FPS_MAX) - (time.monotonic() - inicio)
             await asyncio.sleep(max(0.005, resto))
 
 
@@ -463,7 +588,7 @@ async def principal(args):
         token = clave_fija(args.nueva_clave)
     else:
         token = secrets.token_urlsafe(24)
-    agente = Agente(token)
+    agente = Agente(token, stun=not (args.tailscale or args.local))
     app = web.Application()
     app.router.add_get("/", agente.pagina)
     app.router.add_get("/ws", agente.ws)
@@ -541,17 +666,23 @@ async def principal(args):
         await runner.cleanup()
 
 
-def evitar_suspension():
-    """Pide al sistema que no suspenda la PC mientras el agente este abierto."""
+def evitar_suspension(pantalla_activa=True):
+    """Pide al sistema que no suspenda la PC mientras el agente este abierto.
+
+    Con pantalla_activa tampoco deja que se apague la pantalla ni arranque el
+    protector, que es lo que dispara el bloqueo automatico de la sesion: una
+    sesion bloqueada no se puede desbloquear por control remoto.
+    """
     try:
         if sys.platform == "win32":
             import ctypes
 
-            # ES_CONTINUOUS | ES_SYSTEM_REQUIRED: vale mientras viva este proceso.
-            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)
+            # ES_CONTINUOUS | ES_SYSTEM_REQUIRED (| ES_DISPLAY_REQUIRED): vale mientras viva este proceso.
+            ctypes.windll.kernel32.SetThreadExecutionState(
+                0x80000000 | 0x00000001 | (0x00000002 if pantalla_activa else 0))
             return None
         if sys.platform == "darwin" and shutil.which("caffeinate"):
-            return subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+            return subprocess.Popen(["caffeinate", "-di" if pantalla_activa else "-i", "-w", str(os.getpid())])
         if shutil.which("systemd-inhibit"):
             return subprocess.Popen(
                 ["systemd-inhibit", "--what=sleep:idle", "--who=Control remoto",
@@ -570,10 +701,14 @@ def main():
                    help="Usar la red privada de Tailscale: direccion y clave fijas, sin Cloudflare.")
     p.add_argument("--nueva-clave", action="store_true",
                    help="Con --tailscale: generar una clave nueva (el enlace anterior deja de servir).")
+    p.add_argument("--permitir-bloqueo", action="store_true",
+                   help="Dejar que la pantalla se apague y la sesion se bloquee sola por inactividad.")
     p.add_argument("--puerto", type=int, default=0, help="Puerto local (por defecto, uno libre).")
     p.add_argument("--sin-qr", action="store_true", help="No abrir la pagina con el codigo QR.")
     args = p.parse_args()
-    inhibidor = evitar_suspension()
+    inhibidor = evitar_suspension(not args.permitir_bloqueo)
+    if not HAY_VIDEO:
+        print("Aviso: no esta instalado el modulo de video (aiortc); se usan imagenes fijas.")
     try:
         asyncio.run(principal(args))
     except KeyboardInterrupt:

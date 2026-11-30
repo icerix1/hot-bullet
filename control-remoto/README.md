@@ -74,6 +74,10 @@ Botones de abajo:
 - **Touchpad / Táctil directo**: en táctil directo el clic va donde se toca.
 - **Zoom**: agranda la imagen siguiendo al cursor.
 - **Calidad**: baja si la conexión es lenta, alta si se necesita leer texto chico.
+- **Video / Imagen fija**: por defecto la pantalla llega como video en tiempo
+  real (más fluido, menos datos). "Imagen fija" manda capturas sueltas, más
+  lentas pero a veces más nítidas. Si el video no logra conectar, pasa solo a
+  imagen fija.
 - **Pantalla**: aparece si la PC tiene más de un monitor.
 
 ## Para que no se corte
@@ -81,9 +85,13 @@ Botones de abajo:
 - **La PC no se suspende sola** mientras el agente está abierto (la pantalla sí
   se puede apagar). En una notebook, cerrar la tapa o quedarse sin batería la
   suspende igual, salvo que se cambie en la configuración de energía de Windows.
-- **El celular no apaga la pantalla** mientras la página está a la vista. Esto
-  funciona con el enlace por internet (HTTPS); con Tailscale o `--local` el
-  navegador no lo permite.
+- **La sesión de Windows no se bloquea sola**: mientras el agente está abierto,
+  la pantalla de la PC no se apaga ni arranca el protector, que es lo que
+  dispara el bloqueo por inactividad. El monitor queda encendido; para volver
+  al comportamiento normal, iniciar con `--permitir-bloqueo`.
+- **El celular no apaga la pantalla** mientras se ve la PC. Con el enlace por
+  internet (HTTPS) funciona siempre; con Tailscale o `--local` funciona
+  mientras esté activo el modo Video.
 - Si la conexión se corta (cambio de app, bloqueo manual, falla de internet),
   la página **se reconecta sola** al volver.
 
@@ -104,9 +112,18 @@ Botones de abajo:
   de nuevo. Si el túnel se cae, el agente abre otro solo, pero la dirección
   también cambia y hay que escanear el QR nuevo desde la PC. Una dirección
   fija se consigue con el modo Tailscale (ver arriba).
-- La imagen son capturas JPEG (hasta unas 12 por segundo): sirve para trabajar,
-  no para video ni juegos. No transmite sonido.
-- No puede enviar Ctrl+Alt+Supr ni manejar la pantalla de bloqueo o los
-  carteles de "Control de cuentas de usuario" de Windows.
+- El video viaja directo entre la PC y el celular (WebRTC). Con Tailscale o
+  en el mismo WiFi conecta siempre; por el túnel de Cloudflare depende de los
+  routers de cada lado y, si no puede, queda en imagen fija. En ese modo se
+  consulta un servidor STUN público de Google para encontrar el camino. No
+  transmite sonido.
+- **Pantalla de bloqueo:** si la sesión se bloquea igual (Win+L, reinicio,
+  cierre de sesión) no se puede desbloquear desde el celular. Windows muestra
+  esa pantalla en un escritorio protegido al que un programa común no llega.
+- **Carteles de "Control de cuentas de usuario" (UAC):** aparecen en ese mismo
+  escritorio protegido y no se ven ni se pueden aceptar a distancia. Para
+  manejar programas que ya están abiertos como administrador, iniciar con
+  `iniciar-admin.bat` (acepta los mismos parámetros, por ejemplo
+  `iniciar-admin.bat --tailscale`). No se puede enviar Ctrl+Alt+Supr.
 - Probado de punta a punta en Linux. `iniciar.bat` y el comportamiento en
   Windows no se pudieron probar en el entorno donde se desarrolló.

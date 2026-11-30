@@ -9,13 +9,15 @@ if errorlevel 1 set "PY=python"
 %PY% --version >nul 2>nul
 if errorlevel 1 goto :sinpython
 
-if exist ".venv\instalado" goto :correr
+if exist ".venv\instalado2" goto :correr
 echo Preparando todo por primera vez, puede tardar un par de minutos...
-%PY% -m venv .venv
+if not exist ".venv\Scripts\python.exe" %PY% -m venv .venv
 if errorlevel 1 goto :error
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q -r requirements.txt
 if errorlevel 1 goto :error
-echo ok> ".venv\instalado"
+".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q -r requirements-video.txt
+if errorlevel 1 echo Aviso: no se pudo instalar el modulo de video. Va a funcionar con imagenes fijas.
+echo ok> ".venv\instalado2"
 
 :correr
 ".venv\Scripts\python.exe" agente.py %*

@@ -13,7 +13,9 @@
     overscroll-behavior: none; user-select: none; -webkit-user-select: none; }
   body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
   #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #000; touch-action: none; }
-  #cv { position: absolute; left: 0; top: 0; image-rendering: auto; }
+  #cv, #vid { position: absolute; left: 0; top: 0; }
+  #vid { pointer-events: none; background: #000; }
+  [hidden] { display: none !important; }
   #cur { position: absolute; left: 0; top: 0; width: 18px; height: 26px; pointer-events: none; will-change: transform; }
   #kb { position: fixed; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0;
     font-size: 16px; resize: none; }
@@ -39,6 +41,7 @@
 <body>
 <div id="stage">
   <canvas id="cv" width="16" height="9"></canvas>
+  <video id="vid" hidden muted playsinline autoplay disablepictureinpicture></video>
   <svg id="cur" viewBox="0 0 18 26"><path d="M1 1v19l5-4.5 3.2 8 3-1.3-3.2-7.7H16z" fill="#fff" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/></svg>
 </div>
 <textarea id="kb" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Teclado"></textarea>
@@ -70,6 +73,7 @@
   <button id="bMode">Touchpad</button>
   <button id="bZoom">Zoom 1×</button>
   <button id="bQ">Calidad media</button>
+  <button id="bVid" hidden>Video</button>
   <button id="bMon" hidden>Pantalla 1</button>
 </nav>
 
@@ -82,13 +86,14 @@
 <script>
 (() => {
   const $ = id => document.getElementById(id);
-  const stage = $('stage'), cv = $('cv'), ctx = cv.getContext('2d'), curEl = $('cur'), kb = $('kb');
+  const stage = $('stage'), cv = $('cv'), ctx = cv.getContext('2d'), curEl = $('cur'), kb = $('kb'), vid = $('vid');
   const token = decodeURIComponent(location.hash.slice(1));
   const QUALS = [['low', 'Calidad baja'], ['mid', 'Calidad media'], ['high', 'Calidad alta']];
 
   let ws = null, mon = { w: 1920, h: 1080 }, nmon = 1, monIdx = 0;
   let cur = { x: .5, y: .5 }, view = { l: 0, t: 0, w: 1, h: 1 };
   let zoom = 1, mode = 'pad', qIdx = 1;
+  let caps = { video: false, stun: null }, pc = null, videoOn = false, wantVideo = true, videoTimer = 0;
   const mods = new Set();
 
   const send = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
@@ -110,7 +115,10 @@
     ws.onmessage = async e => {
       if (typeof e.data === 'string') {
         const m = JSON.parse(e.data);
-        if (m.t === 'hello') { nmon = m.monitors; $('bMon').hidden = nmon < 2; send({ t: 'cfg', q: QUALS[qIdx][0] }); }
+        if (m.t === 'rtc-answer' && pc) { pc.setRemoteDescription({ type: 'answer', sdp: m.sdp }).catch(() => stopVideo()); }
+        if (m.t === 'rtc-off') stopVideo();
+        if (m.t === 'hello') { caps = { video: !!m.video && !!window.RTCPeerConnection, stun: m.stun }; $('bVid').hidden = !caps.video; startVideo();
+          nmon = m.monitors; $('bMon').hidden = nmon < 2; send({ t: 'cfg', q: QUALS[qIdx][0] }); }
         if (m.t === 'hello' || m.t === 'mon') { mon = { w: m.w, h: m.h }; monIdx = m.mon; $('bMon').textContent = 'Pantalla ' + (monIdx + 1); }
         if (m.t === 'cur') { cur = { x: m.x, y: m.y }; layout(); }
         return;
@@ -125,6 +133,7 @@
     const mine = ws;
     ws.onclose = e => {
       if (ws !== mine) return;
+      stopVideo();
       if (e.code === 4001) { autoRetry = false; overlay('Enlace inválido o vencido', 'El enlace cambia cada vez que se inicia el agente en la PC. Escaneá el código QR nuevo.', false); }
       else if (e.code === 4002) { autoRetry = false; overlay('Sesión tomada', 'Otro dispositivo se conectó a esta PC.', true); }
       else {
@@ -156,16 +165,65 @@
     if (autoRetry && (!ws || ws.readyState > 1)) { clearTimeout(retryTimer); retryDelay = 500; connect(); }
   });
 
+  // ---------- video ----------
+  // La imagen arranca siempre por JPEG; si WebRTC conecta, se pasa a video real
+  // (más fluido y liviano). Si falla, queda en JPEG sin que haya que hacer nada.
+  function stopVideo() {
+    clearTimeout(videoTimer);
+    if (videoOn || pc) send({ t: 'rtc-stop' });
+    videoOn = false;
+    if (pc) { const old = pc; pc = null; try { old.close(); } catch (_) {} }
+    vid.srcObject = null; vid.hidden = true; cv.hidden = false;
+    $('bVid').textContent = wantVideo ? 'Video' : 'Imagen fija';
+    $('bVid').classList.remove('on');
+    layout();
+  }
+  async function startVideo() {
+    stopVideo();
+    if (!wantVideo || !caps.video) return;
+    const mine = pc = new RTCPeerConnection({ iceServers: caps.stun ? [{ urls: caps.stun }] : [] });
+    try {
+      pc.addTransceiver('video', { direction: 'recvonly' });
+      pc.ontrack = e => {
+        try { e.receiver.jitterBufferTarget = 0; } catch (_) {}
+        vid.srcObject = e.streams[0] || new MediaStream([e.track]);
+        vid.play().catch(() => {});
+      };
+      pc.onconnectionstatechange = () => { if (pc === mine && ['failed', 'closed'].includes(mine.connectionState)) stopVideo(); };
+      await pc.setLocalDescription(await pc.createOffer());
+      await new Promise(r => {
+        if (mine.iceGatheringState === 'complete') return r();
+        mine.addEventListener('icegatheringstatechange', () => mine.iceGatheringState === 'complete' && r());
+        setTimeout(r, 2500);
+      });
+      if (pc !== mine) return;
+      send({ t: 'rtc-offer', sdp: mine.localDescription.sdp });
+      videoTimer = setTimeout(() => { if (pc === mine && !videoOn) stopVideo(); }, 12000);
+    } catch (_) { if (pc === mine) stopVideo(); }
+  }
+  function videoReady() {
+    if (!pc || !vid.videoWidth) return;
+    if (!videoOn) {
+      videoOn = true; clearTimeout(videoTimer);
+      send({ t: 'cfg', video: true });
+      vid.hidden = false; cv.hidden = true; $('overlay').hidden = true;
+      $('bVid').textContent = 'Video'; $('bVid').classList.add('on');
+    }
+    layout();
+  }
+  vid.addEventListener('playing', videoReady);
+  vid.addEventListener('resize', videoReady);
+
   // ---------- vista ----------
   function layout() {
     const W = stage.clientWidth, H = stage.clientHeight;
-    const s = Math.min(W / cv.width, H / cv.height) * zoom, w = cv.width * s, h = cv.height * s;
+    const fw = videoOn ? vid.videoWidth : cv.width, fh = videoOn ? vid.videoHeight : cv.height;
+    const s = Math.min(W / fw, H / fh) * zoom, w = fw * s, h = fh * s;
     let l = (W - w) / 2, t = (H - h) / 2;
     if (w > W) l = clamp(W / 2 - cur.x * w, W - w, 0);
     if (h > H) t = clamp(H / 2 - cur.y * h, H - h, 0);
     view = { l, t, w, h };
-    cv.style.width = w + 'px'; cv.style.height = h + 'px';
-    cv.style.transform = `translate(${l}px,${t}px)`;
+    for (const el of [cv, vid]) { el.style.width = w + 'px'; el.style.height = h + 'px'; el.style.transform = `translate(${l}px,${t}px)`; }
     curEl.style.transform = `translate(${l + cur.x * w - 1}px,${t + cur.y * h - 1}px)`;
   }
   new ResizeObserver(layout).observe(stage);
@@ -288,10 +346,11 @@
   $('bMode').onclick = () => { mode = mode === 'pad' ? 'direct' : 'pad'; $('bMode').textContent = mode === 'pad' ? 'Touchpad' : 'Táctil directo'; };
   $('bZoom').onclick = () => { zoom = zoom >= 3 ? 1 : zoom + 1; $('bZoom').textContent = `Zoom ${zoom}×`; layout(); };
   $('bQ').onclick = () => { qIdx = (qIdx + 1) % QUALS.length; $('bQ').textContent = QUALS[qIdx][1]; send({ t: 'cfg', q: QUALS[qIdx][0] }); };
+  $('bVid').onclick = () => { wantVideo = !wantVideo; wantVideo ? startVideo() : stopVideo(); };
   $('bMon').onclick = () => send({ t: 'cfg', mon: (monIdx + 1) % nmon });
 
   // Para depurar/automatizar desde la consola.
-  window.__rc = { send, state: () => ({ cur, mon, mode, zoom, open: !!ws && ws.readyState === 1 }) };
+  window.__rc = { send, state: () => ({ cur, mon, mode, zoom, videoOn, vw: vid.videoWidth, vh: vid.videoHeight, t: vid.currentTime, rtc: pc && pc.connectionState, open: !!ws && ws.readyState === 1 }) };
 
   layout();
   connect();
