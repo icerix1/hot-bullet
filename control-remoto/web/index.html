@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0f1115">
+<title>Control remoto</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #0f1115; color: #e8eaf0;
+    font: 15px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overscroll-behavior: none; user-select: none; -webkit-user-select: none; }
+  body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+  #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #000; touch-action: none; }
+  #cv { position: absolute; left: 0; top: 0; image-rendering: auto; }
+  #cur { position: absolute; left: 0; top: 0; width: 18px; height: 26px; pointer-events: none; will-change: transform; }
+  #kb { position: fixed; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0;
+    font-size: 16px; resize: none; }
+  #panel { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; padding: 8px;
+    background: #171a21; border-top: 1px solid #262b36; }
+  #panel button { padding: 10px 2px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+  #panel[hidden] { display: none; }
+  #bar { display: flex; gap: 6px; padding: 8px; padding-bottom: max(8px, env(safe-area-inset-bottom));
+    background: #171a21; border-top: 1px solid #262b36; overflow-x: auto; }
+  button { appearance: none; border: 1px solid #2c3240; background: #212633; color: inherit;
+    font: inherit; border-radius: 10px; padding: 10px 8px; min-height: 44px; white-space: nowrap; }
+  #bar button { flex: 1 0 auto; }
+  button:active { background: #2d3446; }
+  button.on { background: #2f6feb; border-color: #2f6feb; color: #fff; }
+  #overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 16px; padding: 24px; text-align: center; background: rgba(15,17,21,.94); }
+  #overlay[hidden] { display: none; }
+  #overlay h1 { margin: 0; font-size: 20px; }
+  #overlay p { margin: 0; color: #a6adbb; max-width: 30em; }
+  #retry { padding: 12px 28px; background: #2f6feb; border-color: #2f6feb; color: #fff; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="cv" width="16" height="9"></canvas>
+  <svg id="cur" viewBox="0 0 18 26"><path d="M1 1v19l5-4.5 3.2 8 3-1.3-3.2-7.7H16z" fill="#fff" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/></svg>
+</div>
+<textarea id="kb" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Teclado"></textarea>
+
+<div id="panel" hidden>
+  <button data-k="esc">Esc</button>
+  <button data-k="tab">Tab</button>
+  <button data-k="enter">Enter</button>
+  <button data-k="backspace">⌫</button>
+  <button data-k="delete">Supr</button>
+  <button data-k="up">↑</button>
+  <button data-mod="ctrl">Ctrl</button>
+  <button data-mod="alt">Alt</button>
+  <button data-mod="shift">Shift</button>
+  <button data-k="left">←</button>
+  <button data-k="down">↓</button>
+  <button data-k="right">→</button>
+  <button data-k="win">Win</button>
+  <button data-k="c" data-mods="ctrl">Copiar</button>
+  <button data-k="v" data-mods="ctrl">Pegar</button>
+  <button data-k="z" data-mods="ctrl">Deshacer</button>
+  <button data-k="tab" data-mods="alt">Alt+Tab</button>
+  <button data-k="f4" data-mods="alt">Alt+F4</button>
+</div>
+
+<nav id="bar">
+  <button id="bKb">Teclado</button>
+  <button id="bKeys">Teclas</button>
+  <button id="bMode">Touchpad</button>
+  <button id="bZoom">Zoom 1×</button>
+  <button id="bQ">Calidad media</button>
+  <button id="bMon" hidden>Pantalla 1</button>
+</nav>
+
+<div id="overlay">
+  <h1 id="oTitle">Conectando…</h1>
+  <p id="oText"></p>
+  <button id="retry" hidden>Reintentar</button>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const stage = $('stage'), cv = $('cv'), ctx = cv.getContext('2d'), curEl = $('cur'), kb = $('kb');
+  const token = decodeURIComponent(location.hash.slice(1));
+  const QUALS = [['low', 'Calidad baja'], ['mid', 'Calidad media'], ['high', 'Calidad alta']];
+
+  let ws = null, mon = { w: 1920, h: 1080 }, nmon = 1, monIdx = 0;
+  let cur = { x: .5, y: .5 }, view = { l: 0, t: 0, w: 1, h: 1 };
+  let zoom = 1, mode = 'pad', qIdx = 1;
+  const mods = new Set();
+
+  const send = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+  function overlay(title, text, retry) {
+    $('oTitle').textContent = title; $('oText').textContent = text || '';
+    $('retry').hidden = !retry; $('overlay').hidden = false;
+  }
+
+  // ---------- conexión ----------
+  function connect() {
+    if (!token) return overlay('Falta el código', 'Abrí el enlace completo que muestra la PC, o escaneá el código QR.', false);
+    overlay('Conectando…', '', false);
+    let gotFrame = false;
+    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+    ws.binaryType = 'blob';
+    ws.onopen = () => send({ t: 'auth', token });
+    ws.onmessage = async e => {
+      if (typeof e.data === 'string') {
+        const m = JSON.parse(e.data);
+        if (m.t === 'hello') { nmon = m.monitors; $('bMon').hidden = nmon < 2; send({ t: 'cfg', q: QUALS[qIdx][0] }); }
+        if (m.t === 'hello' || m.t === 'mon') { mon = { w: m.w, h: m.h }; monIdx = m.mon; $('bMon').textContent = 'Pantalla ' + (monIdx + 1); }
+        if (m.t === 'cur') { cur = { x: m.x, y: m.y }; layout(); }
+        return;
+      }
+      try {
+        const bmp = await createImageBitmap(e.data);
+        if (cv.width !== bmp.width || cv.height !== bmp.height) { cv.width = bmp.width; cv.height = bmp.height; layout(); }
+        ctx.drawImage(bmp, 0, 0); bmp.close();
+        if (!gotFrame) { gotFrame = true; $('overlay').hidden = true; }
+      } finally { send({ t: 'ack' }); }
+    };
+    ws.onclose = e => {
+      if (e.code === 4001) overlay('Enlace inválido o vencido', 'El enlace cambia cada vez que se inicia el agente en la PC. Escaneá el código QR nuevo.', false);
+      else if (e.code === 4002) overlay('Sesión tomada', 'Otro dispositivo se conectó a esta PC.', true);
+      else overlay('Desconectado', 'Verificá que el agente siga abierto en la PC y que tengas internet.', true);
+    };
+  }
+  $('retry').onclick = connect;
+
+  // ---------- vista ----------
+  function layout() {
+    const W = stage.clientWidth, H = stage.clientHeight;
+    const s = Math.min(W / cv.width, H / cv.height) * zoom, w = cv.width * s, h = cv.height * s;
+    let l = (W - w) / 2, t = (H - h) / 2;
+    if (w > W) l = clamp(W / 2 - cur.x * w, W - w, 0);
+    if (h > H) t = clamp(H / 2 - cur.y * h, H - h, 0);
+    view = { l, t, w, h };
+    cv.style.width = w + 'px'; cv.style.height = h + 'px';
+    cv.style.transform = `translate(${l}px,${t}px)`;
+    curEl.style.transform = `translate(${l + cur.x * w - 1}px,${t + cur.y * h - 1}px)`;
+  }
+  new ResizeObserver(layout).observe(stage);
+
+  // ---------- gestos ----------
+  let g = null, lastTap = 0, acc = { dx: 0, dy: 0 }, pendingPos = null, raf = 0;
+  const avg = (ts, k) => (ts[0][k] + ts[1][k]) / 2;
+
+  function flush() {
+    raf = 0;
+    if (acc.dx || acc.dy) { send({ t: 'move', dx: acc.dx, dy: acc.dy }); acc = { dx: 0, dy: 0 }; }
+    if (pendingPos) { send(pendingPos); pendingPos = null; }
+  }
+  const schedule = () => { if (!raf) raf = requestAnimationFrame(flush); };
+  function posAt(x, y) {
+    const r = stage.getBoundingClientRect();
+    cur = { x: clamp((x - r.left - view.l) / view.w, 0, 1), y: clamp((y - r.top - view.t) / view.h, 0, 1) };
+    return { t: 'pos', x: cur.x, y: cur.y };
+  }
+
+  stage.addEventListener('touchstart', e => {
+    e.preventDefault();
+    const ts = e.touches;
+    if (ts.length === 1) {
+      const p = ts[0], now = performance.now();
+      g = { x: p.clientX, y: p.clientY, sx: p.clientX, sy: p.clientY, t0: now, afterTap: now - lastTap < 300 };
+      if (mode === 'direct') { send(posAt(g.x, g.y)); curEl.style.transform = `translate(${view.l + cur.x * view.w - 1}px,${view.t + cur.y * view.h - 1}px)`; }
+      g.lp = setTimeout(() => {
+        if (!g || g.moved || g.two) return;
+        g.long = true; send({ t: 'click', b: 'right', n: 1 });
+        if (navigator.vibrate) navigator.vibrate(30);
+      }, 550);
+    } else if (ts.length === 2 && g && !g.drag) {
+      clearTimeout(g.lp);
+      g.two = true; g.cy = avg(ts, 'clientY'); g.sy2 = g.cy; g.scroll = 0;
+    }
+  }, { passive: false });
+
+  stage.addEventListener('touchmove', e => {
+    e.preventDefault();
+    if (!g) return;
+    const ts = e.touches;
+    if (g.two) {
+      if (ts.length < 2) return;
+      const y = avg(ts, 'clientY');
+      g.scroll += y - g.cy; g.cy = y;
+      if (Math.abs(y - g.sy2) > 8) g.moved2 = true;
+      while (Math.abs(g.scroll) >= 22) { const step = Math.sign(g.scroll); send({ t: 'scroll', dx: 0, dy: step }); g.scroll -= step * 22; }
+      return;
+    }
+    const p = ts[0], dx = p.clientX - g.x, dy = p.clientY - g.y;
+    if (!g.moved && Math.hypot(p.clientX - g.sx, p.clientY - g.sy) > 8) {
+      g.moved = true; clearTimeout(g.lp);
+      if (!g.long && (g.afterTap || mode === 'direct')) { g.drag = true; send({ t: 'btn', b: 'left', down: true }); }
+    }
+    g.x = p.clientX; g.y = p.clientY;
+    if (!g.moved) return;
+    if (mode === 'pad') {
+      const k = Math.max(1, mon.w / 900) * (Math.hypot(dx, dy) > 6 ? 1.8 : 1);
+      acc.dx += dx * k; acc.dy += dy * k;
+      cur = { x: clamp(cur.x + dx * k / mon.w, 0, 1), y: clamp(cur.y + dy * k / mon.h, 0, 1) };
+    } else pendingPos = posAt(g.x, g.y);
+    layout(); schedule();
+  }, { passive: false });
+
+  function touchEnd(e) {
+    e.preventDefault();
+    if (!g || e.touches.length > 0) return;
+    clearTimeout(g.lp); flush();
+    const now = performance.now();
+    if (g.drag) send({ t: 'btn', b: 'left', down: false });
+    else if (g.two) { if (!g.moved2 && now - g.t0 < 400) send({ t: 'click', b: 'right', n: 1 }); }
+    else if (!g.moved && !g.long) { send({ t: 'click', b: 'left', n: 1 }); lastTap = now; }
+    g = null;
+  }
+  stage.addEventListener('touchend', touchEnd, { passive: false });
+  stage.addEventListener('touchcancel', touchEnd, { passive: false });
+
+  // ---------- teclado ----------
+  // El teclado del celular escribe en un textarea oculto; se manda a la PC la diferencia.
+  const PAD = ' '.repeat(40);
+  let prev = [], composing = false;
+  function resetKb() { kb.value = PAD; prev = Array.from(PAD); kb.setSelectionRange(PAD.length, PAD.length); }
+  resetKb();
+  kb.addEventListener('compositionstart', () => { composing = true; });
+  kb.addEventListener('compositionend', () => { composing = false; if (kb.value.length > 200 || kb.value.length < 10) resetKb(); });
+  kb.addEventListener('input', () => {
+    const next = Array.from(kb.value);
+    let p = 0;
+    while (p < prev.length && p < next.length && prev[p] === next[p]) p++;
+    for (let i = prev.length - p; i > 0; i--) send({ t: 'key', k: 'backspace', mods: [] });
+    const added = next.slice(p).join('');
+    if (added) {
+      if (mods.size && Array.from(added).length === 1 && added !== '\n') pressKey(added.toLowerCase());
+      else send({ t: 'text', s: added });
+    }
+    prev = next;
+    if (!composing && (next.length > 200 || next.length < 10 || added.includes('\n'))) resetKb();
+  });
+  kb.addEventListener('blur', () => { $('bKb').classList.remove('on'); });
+  kb.addEventListener('focus', () => { $('bKb').classList.add('on'); resetKb(); });
+
+  function pressKey(k, extra) {
+    send({ t: 'key', k, mods: [...new Set([...mods, ...(extra || [])])] });
+    mods.clear();
+    document.querySelectorAll('[data-mod]').forEach(b => b.classList.remove('on'));
+  }
+
+  // ---------- botones ----------
+  // pointerdown.preventDefault evita que los botones le saquen el foco al teclado.
+  for (const el of [$('bar'), $('panel')]) el.addEventListener('pointerdown', e => e.preventDefault());
+
+  $('panel').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.mod) { const m = b.dataset.mod; mods.has(m) ? mods.delete(m) : mods.add(m); b.classList.toggle('on', mods.has(m)); }
+    else pressKey(b.dataset.k, b.dataset.mods ? b.dataset.mods.split(',') : []);
+  });
+  $('bKb').onclick = () => { document.activeElement === kb ? kb.blur() : kb.focus(); };
+  $('bKeys').onclick = () => { const p = $('panel'); p.hidden = !p.hidden; $('bKeys').classList.toggle('on', !p.hidden); };
+  $('bMode').onclick = () => { mode = mode === 'pad' ? 'direct' : 'pad'; $('bMode').textContent = mode === 'pad' ? 'Touchpad' : 'Táctil directo'; };
+  $('bZoom').onclick = () => { zoom = zoom >= 3 ? 1 : zoom + 1; $('bZoom').textContent = `Zoom ${zoom}×`; layout(); };
+  $('bQ').onclick = () => { qIdx = (qIdx + 1) % QUALS.length; $('bQ').textContent = QUALS[qIdx][1]; send({ t: 'cfg', q: QUALS[qIdx][0] }); };
+  $('bMon').onclick = () => send({ t: 'cfg', mon: (monIdx + 1) % nmon });
+
+  // Para depurar/automatizar desde la consola.
+  window.__rc = { send, state: () => ({ cur, mon, mode, zoom, open: !!ws && ws.readyState === 1 }) };
+
+  layout();
+  connect();
+})();
+</script>
+</body>
+</html>

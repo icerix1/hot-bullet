@@ -1,0 +1,490 @@
+#!/usr/bin/env python3
+"""Control remoto: agente de PC.
+
+Corre en la computadora que se quiere controlar. Sirve una pagina web
+(carpeta web/) y un WebSocket por el que manda la pantalla como imagenes
+JPEG y recibe los movimientos de mouse y teclado del celular.
+
+Por defecto publica la pagina en internet con un tunel rapido de
+Cloudflare (cloudflared). Con --local solo queda disponible en la red WiFi.
+"""
+import argparse
+import asyncio
+import base64
+import hmac
+import io
+import json
+import math
+import os
+import platform
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import urllib.request
+import webbrowser
+import zlib
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+if sys.platform == "win32":
+    # Que la captura y el mouse usen los mismos pixeles fisicos con escalado de Windows.
+    try:
+        import ctypes
+
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        pass
+
+for _flujo in (sys.stdout, sys.stderr):
+    try:
+        _flujo.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+import mss
+import qrcode
+from aiohttp import WSMsgType, web
+from PIL import Image
+from pynput.keyboard import Controller as Teclado
+from pynput.keyboard import Key
+from pynput.mouse import Button
+from pynput.mouse import Controller as Mouse
+
+BASE = Path(__file__).resolve().parent
+WEB = BASE / "web"
+
+CALIDADES = {"low": (960, 35), "mid": (1280, 50), "high": (1920, 70)}
+FPS_MAX = 12
+
+TECLAS = {
+    "enter": Key.enter, "esc": Key.esc, "tab": Key.tab, "backspace": Key.backspace,
+    "delete": Key.delete, "space": Key.space, "up": Key.up, "down": Key.down,
+    "left": Key.left, "right": Key.right, "home": Key.home, "end": Key.end,
+    "pageup": Key.page_up, "pagedown": Key.page_down, "win": Key.cmd,
+    **{f"f{n}": getattr(Key, f"f{n}") for n in range(1, 13)},
+}
+MODS = {"ctrl": Key.ctrl, "alt": Key.alt, "shift": Key.shift, "win": Key.cmd}
+BOTONES = {"left": Button.left, "right": Button.right, "middle": Button.middle}
+
+
+def numero(valor, limite):
+    """Devuelve valor como float acotado a [-limite, limite], o 0 si no es valido."""
+    try:
+        x = float(valor)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(x):
+        return 0.0
+    return max(-limite, min(limite, x))
+
+
+class Pantalla:
+    """Captura de pantalla. Se usa siempre desde un unico hilo."""
+
+    def __init__(self):
+        self._sct = None
+
+    def _mss(self):
+        if self._sct is None:
+            self._sct = (getattr(mss, "MSS", None) or mss.mss)()
+        return self._sct
+
+    def monitores(self):
+        return list(self._mss().monitors[1:])
+
+    def capturar(self, indice, ancho_max, calidad, firma_previa):
+        mons = self.monitores()
+        indice = max(0, min(indice, len(mons) - 1))
+        mon = mons[indice]
+        toma = self._mss().grab(mon)
+        crudo = toma.bgra
+        firma = (zlib.adler32(crudo), indice, ancho_max, calidad)
+        if firma == firma_previa:
+            return None, firma, mon
+        img = Image.frombytes("RGB", toma.size, crudo, "raw", "BGRX")
+        if img.width > ancho_max:
+            alto = max(1, round(img.height * ancho_max / img.width))
+            img = img.resize((ancho_max, alto), Image.BILINEAR)
+        salida = io.BytesIO()
+        img.save(salida, "JPEG", quality=calidad)
+        return salida.getvalue(), firma, mon
+
+
+class Entrada:
+    """Mouse y teclado. Se usa siempre desde un unico hilo."""
+
+    def __init__(self):
+        self.mouse = Mouse()
+        self.teclado = Teclado()
+        self.apretados = set()
+
+    def posicion(self):
+        return self.mouse.position
+
+    def mover_a(self, x, y):
+        self.mouse.position = (int(x), int(y))
+
+    def mover(self, dx, dy, mon):
+        x, y = self.mouse.position
+        x = max(mon["left"], min(mon["left"] + mon["width"] - 1, x + dx))
+        y = max(mon["top"], min(mon["top"] + mon["height"] - 1, y + dy))
+        self.mouse.position = (int(x), int(y))
+
+    def boton(self, nombre, abajo):
+        b = BOTONES.get(nombre)
+        if b is None:
+            return
+        if abajo:
+            self.mouse.press(b)
+            self.apretados.add(b)
+        else:
+            self.mouse.release(b)
+            self.apretados.discard(b)
+
+    def clic(self, nombre, veces):
+        b = BOTONES.get(nombre)
+        if b is not None:
+            self.mouse.click(b, max(1, min(3, veces)))
+
+    def rueda(self, dx, dy):
+        self.mouse.scroll(int(dx), int(dy))
+
+    def texto(self, s):
+        self.teclado.type(s)
+
+    def tecla(self, nombre, mods):
+        tecla = TECLAS.get(nombre)
+        if tecla is None and isinstance(nombre, str) and len(nombre) == 1:
+            tecla = nombre
+        if tecla is None:
+            return
+        activos = [MODS[m] for m in mods if m in MODS]
+        for m in activos:
+            self.teclado.press(m)
+        try:
+            self.teclado.press(tecla)
+            self.teclado.release(tecla)
+        finally:
+            for m in reversed(activos):
+                self.teclado.release(m)
+
+    def soltar_todo(self):
+        for b in list(self.apretados):
+            try:
+                self.mouse.release(b)
+            except Exception:
+                pass
+        self.apretados.clear()
+
+
+class Agente:
+    def __init__(self, token):
+        self.token = token
+        self.pantalla = Pantalla()
+        self.entrada = Entrada()
+        self.hilo_captura = ThreadPoolExecutor(1)
+        self.hilo_entrada = ThreadPoolExecutor(1)
+        self.activo = None  # WebSocket que tiene el control
+
+    async def _entrada(self, fn, *args):
+        return await asyncio.get_running_loop().run_in_executor(self.hilo_entrada, fn, *args)
+
+    async def _captura(self, fn, *args):
+        return await asyncio.get_running_loop().run_in_executor(self.hilo_captura, fn, *args)
+
+    async def pagina(self, request):
+        return web.FileResponse(
+            WEB / "index.html",
+            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+        )
+
+    async def ws(self, request):
+        ws = web.WebSocketResponse(heartbeat=20, max_msg_size=64 * 1024)
+        await ws.prepare(request)
+
+        try:
+            primero = await ws.receive(timeout=10)
+            datos = json.loads(primero.data) if primero.type == WSMsgType.TEXT else {}
+        except Exception:
+            datos = {}
+        dado = datos.get("token") if isinstance(datos, dict) else None
+        if not isinstance(dado, str) or not hmac.compare_digest(dado.encode(), self.token.encode()):
+            await asyncio.sleep(1)
+            await ws.close(code=4001, message=b"token")
+            return ws
+
+        if self.activo is not None and not self.activo.closed:
+            await self.activo.close(code=4002, message=b"reemplazado")
+        self.activo = ws
+        print(f"[{time.strftime('%H:%M:%S')}] Se conecto un dispositivo.")
+
+        mons = await self._captura(self.pantalla.monitores)
+        estado = {"mon": 0, "calidad": "mid", "ack": asyncio.Event(), "geo": mons[0], "n": len(mons)}
+        await ws.send_json({"t": "hello", "monitors": len(mons), "mon": 0,
+                            "w": mons[0]["width"], "h": mons[0]["height"]})
+        transmision = asyncio.create_task(self._transmitir(ws, estado))
+        try:
+            async for msg in ws:
+                if msg.type != WSMsgType.TEXT:
+                    continue
+                try:
+                    m = json.loads(msg.data)
+                    if isinstance(m, dict):
+                        await self._orden(m, estado)
+                except Exception as e:  # una orden mala no corta la sesion
+                    print(f"Orden ignorada: {e!r}")
+        finally:
+            transmision.cancel()
+            await self._entrada(self.entrada.soltar_todo)
+            if self.activo is ws:
+                self.activo = None
+            print(f"[{time.strftime('%H:%M:%S')}] Dispositivo desconectado.")
+        return ws
+
+    async def _orden(self, m, estado):
+        t = m.get("t")
+        mon = estado["geo"]
+        e = self.entrada
+        if t == "ack":
+            estado["ack"].set()
+        elif t == "move":
+            await self._entrada(e.mover, numero(m.get("dx"), 5000), numero(m.get("dy"), 5000), mon)
+        elif t == "pos":
+            x = max(0.0, min(1.0, numero(m.get("x"), 1)))
+            y = max(0.0, min(1.0, numero(m.get("y"), 1)))
+            await self._entrada(e.mover_a, mon["left"] + x * (mon["width"] - 1),
+                                mon["top"] + y * (mon["height"] - 1))
+        elif t == "btn":
+            await self._entrada(e.boton, m.get("b"), bool(m.get("down")))
+        elif t == "click":
+            await self._entrada(e.clic, m.get("b", "left"), int(numero(m.get("n", 1), 3)))
+        elif t == "scroll":
+            await self._entrada(e.rueda, numero(m.get("dx"), 20), numero(m.get("dy"), 20))
+        elif t == "text":
+            s = m.get("s")
+            if isinstance(s, str) and s:
+                await self._entrada(e.texto, s[:500])
+        elif t == "key":
+            mods = m.get("mods") if isinstance(m.get("mods"), list) else []
+            await self._entrada(e.tecla, m.get("k"), mods)
+        elif t == "cfg":
+            if m.get("q") in CALIDADES:
+                estado["calidad"] = m["q"]
+            if "mon" in m:
+                estado["mon"] = int(numero(m["mon"], 16)) % estado["n"]
+
+    async def _transmitir(self, ws, estado):
+        firma = None
+        cursor_previo = None
+        mon_previo = None
+        while not ws.closed:
+            inicio = time.monotonic()
+            ancho, calidad = CALIDADES[estado["calidad"]]
+            jpeg, firma, mon = await self._captura(
+                self.pantalla.capturar, estado["mon"], ancho, calidad, firma)
+            estado["geo"] = mon
+            clave_mon = (estado["mon"], mon["width"], mon["height"])
+            if clave_mon != mon_previo:
+                mon_previo = clave_mon
+                await ws.send_json({"t": "mon", "mon": estado["mon"],
+                                    "w": mon["width"], "h": mon["height"]})
+
+            px, py = await self._entrada(self.entrada.posicion)
+            cursor = (round((px - mon["left"]) / max(1, mon["width"] - 1), 4),
+                      round((py - mon["top"]) / max(1, mon["height"] - 1), 4))
+            if cursor != cursor_previo:
+                cursor_previo = cursor
+                await ws.send_json({"t": "cur", "x": cursor[0], "y": cursor[1]})
+
+            if jpeg is not None:
+                estado["ack"].clear()
+                await ws.send_bytes(jpeg)
+                try:  # no mandar otra imagen hasta que el celular dibuje esta
+                    await asyncio.wait_for(estado["ack"].wait(), 5)
+                except asyncio.TimeoutError:
+                    pass
+            resto = 1 / FPS_MAX - (time.monotonic() - inicio)
+            await asyncio.sleep(max(0.005, resto))
+
+
+# ---------- tunel de Cloudflare ----------
+
+def _nombre_descarga():
+    sistema = platform.system()
+    maquina = platform.machine().lower()
+    arm = maquina in ("arm64", "aarch64")
+    if sistema == "Windows":
+        return "cloudflared-windows-amd64.exe"
+    if sistema == "Darwin":
+        return "cloudflared-darwin-arm64.tgz" if arm else "cloudflared-darwin-amd64.tgz"
+    return "cloudflared-linux-arm64" if arm else "cloudflared-linux-amd64"
+
+
+def buscar_cloudflared():
+    en_path = shutil.which("cloudflared")
+    if en_path:
+        return en_path
+    exe = BASE / "bin" / ("cloudflared.exe" if sys.platform == "win32" else "cloudflared")
+    if exe.exists():
+        return str(exe)
+    nombre = _nombre_descarga()
+    url = f"https://github.com/cloudflare/cloudflared/releases/latest/download/{nombre}"
+    print("Descargando cloudflared (solo la primera vez, unos 20-40 MB)...")
+    exe.parent.mkdir(exist_ok=True)
+    temporal = exe.parent / (nombre + ".part")
+    urllib.request.urlretrieve(url, temporal)
+    if nombre.endswith(".tgz"):
+        with tarfile.open(temporal) as tar:
+            miembro = tar.getmember("cloudflared")
+            with tar.extractfile(miembro) as origen, open(exe, "wb") as destino:
+                shutil.copyfileobj(origen, destino)
+        temporal.unlink()
+    else:
+        temporal.replace(exe)
+    if sys.platform != "win32":
+        exe.chmod(0o755)
+    return str(exe)
+
+
+def abrir_tunel(puerto, espera=60):
+    """Lanza cloudflared y devuelve (proceso, url publica)."""
+    exe = buscar_cloudflared()
+    proc = subprocess.Popen(
+        [exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{puerto}"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+        text=True, encoding="utf-8", errors="replace",
+    )
+    encontrada = []
+    listo = threading.Event()
+    ultimas = []
+
+    def leer():
+        for linea in proc.stdout:  # hay que seguir leyendo para que no se trabe
+            ultimas.append(linea.rstrip())
+            del ultimas[:-15]
+            if not encontrada:
+                m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", linea)
+                if m:
+                    encontrada.append(m.group(0))
+                    listo.set()
+        listo.set()
+
+    threading.Thread(target=leer, daemon=True).start()
+    listo.wait(espera)
+    if not encontrada:
+        proc.terminate()
+        raise RuntimeError("No se pudo abrir el tunel de Cloudflare.\n" + "\n".join(ultimas))
+    return proc, encontrada[0]
+
+
+# ---------- arranque ----------
+
+def ip_local():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def mostrar_qr(enlace):
+    """Abre en el navegador de la PC una pagina con el QR. Devuelve la ruta del archivo."""
+    img = qrcode.make(enlace, box_size=8, border=3)
+    png = io.BytesIO()
+    img.save(png, "PNG")
+    b64 = base64.b64encode(png.getvalue()).decode()
+    html = f"""<!doctype html><meta charset="utf-8"><title>Control remoto</title>
+<body style="font-family:system-ui,sans-serif;text-align:center;background:#111;color:#eee;padding:24px">
+<h1>Control remoto</h1>
+<p>Escanea este codigo con la camara del celular.</p>
+<img src="data:image/png;base64,{b64}" style="background:#fff;border-radius:12px;max-width:90vw">
+<p style="word-break:break-all;max-width:640px;margin:16px auto;font-size:13px;color:#aaa">{enlace}</p>
+<p>Quien tenga este enlace puede manejar esta PC mientras el agente este abierto. No lo compartas.</p>
+</body>"""
+    fd, ruta = tempfile.mkstemp(prefix="control-remoto-", suffix=".html")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(html)
+    webbrowser.open(Path(ruta).as_uri())
+    return ruta
+
+
+async def principal(args):
+    token = secrets.token_urlsafe(24)
+    agente = Agente(token)
+    app = web.Application()
+    app.router.add_get("/", agente.pagina)
+    app.router.add_get("/ws", agente.ws)
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("0.0.0.0" if args.local else "127.0.0.1", args.puerto))
+    puerto = sock.getsockname()[1]
+    await web.SockSite(runner, sock).start()
+
+    tunel = None
+    archivo_qr = None
+    try:
+        if args.local:
+            base = f"http://{ip_local()}:{puerto}"
+        else:
+            print("Abriendo tunel a internet...")
+            tunel, base = await asyncio.get_running_loop().run_in_executor(None, abrir_tunel, puerto)
+        enlace = f"{base}/#{token}"
+
+        print("\n" + "=" * 64)
+        print(" Control remoto listo." + (" (solo red WiFi local)" if args.local else ""))
+        print(" Abri este enlace en el celular:\n")
+        print(" " + enlace + "\n")
+        print(" Quien tenga el enlace puede manejar esta PC. No lo compartas.")
+        print(" Para cortar: cerra esta ventana o apreta Ctrl+C.")
+        print("=" * 64 + "\n")
+        if not args.sin_qr:
+            archivo_qr = mostrar_qr(enlace)
+
+        while True:
+            await asyncio.sleep(1)
+            if tunel is not None and tunel.poll() is not None:
+                print("El tunel se cerro. Volve a iniciar el agente.")
+                break
+    finally:
+        if tunel is not None and tunel.poll() is None:
+            tunel.terminate()
+        if archivo_qr:
+            try:
+                os.unlink(archivo_qr)
+            except OSError:
+                pass
+        await runner.cleanup()
+
+
+def main():
+    p = argparse.ArgumentParser(description="Agente de control remoto para la PC.")
+    p.add_argument("--local", action="store_true",
+                   help="No usar internet: solo dispositivos en la misma red WiFi.")
+    p.add_argument("--puerto", type=int, default=0, help="Puerto local (por defecto, uno libre).")
+    p.add_argument("--sin-qr", action="store_true", help="No abrir la pagina con el codigo QR.")
+    args = p.parse_args()
+    try:
+        asyncio.run(principal(args))
+    except KeyboardInterrupt:
+        pass
+    except RuntimeError as e:
+        print(f"\nError: {e}")
+        sys.exit(1)
+    print("Control remoto detenido.")
+
+
+if __name__ == "__main__":
+    main()

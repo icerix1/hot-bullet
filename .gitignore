@@ -1,1 +1,4 @@
 node_modules/
+control-remoto/.venv/
+control-remoto/bin/
+__pycache__/

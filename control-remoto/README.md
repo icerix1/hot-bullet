@@ -1,0 +1,82 @@
+# Control remoto: manejar la PC desde el celular
+
+Permite ver la pantalla de una PC y manejar el mouse y el teclado desde un
+celular Android (o cualquier dispositivo con navegador), por internet.
+
+Es independiente del juego: todo vive en esta carpeta.
+
+## Cómo funciona
+
+- **En la PC** corre un programa chico en Python (`agente.py`) que captura la
+  pantalla y mueve el mouse y el teclado.
+- **En el celular** no se instala nada: se abre una página web escaneando un
+  código QR.
+- La conexión por internet sale por un túnel gratuito de Cloudflare
+  (`cloudflared`), así que no hay que abrir puertos en el router ni tener un
+  servidor propio.
+
+## Uso en Windows
+
+1. Instalar [Python](https://www.python.org/downloads/) marcando la casilla
+   **"Add python.exe to PATH"** (solo la primera vez).
+2. Copiar la carpeta `control-remoto` a la PC y hacer doble clic en
+   **`iniciar.bat`**. La primera vez instala lo necesario y descarga
+   `cloudflared`; tarda un par de minutos.
+3. Se abre en el navegador de la PC una página con un **código QR**.
+   Escanearlo con la cámara del celular.
+4. Para cortar, cerrar la ventana negra del agente.
+
+Si Windows pregunta por el firewall o SmartScreen al descargar `cloudflared`,
+hay que permitirlo.
+
+En Linux o macOS: `./iniciar.sh`. En macOS hay que darle a la terminal los
+permisos de *Grabación de pantalla* y *Accesibilidad*.
+
+### Solo en la red WiFi (sin internet)
+
+`iniciar.bat --local` no usa el túnel: sirve únicamente a los dispositivos
+conectados al mismo WiFi. Es más rápido, y Windows va a pedir permiso de
+firewall para redes privadas.
+
+## Controles en el celular
+
+| Gesto | Acción |
+| --- | --- |
+| Arrastrar un dedo | Mover el cursor (modo Touchpad) |
+| Toque | Clic izquierdo |
+| Dos toques seguidos | Doble clic |
+| Toque y enseguida arrastrar | Arrastrar con el botón apretado |
+| Mantener apretado, o toque con dos dedos | Clic derecho |
+| Arrastrar con dos dedos | Rueda del mouse |
+
+Botones de abajo:
+
+- **Teclado**: abre el teclado del celular para escribir en la PC.
+- **Teclas**: Esc, Tab, flechas, Ctrl/Alt/Shift (se apretan antes de la tecla),
+  copiar, pegar, Alt+Tab, etc.
+- **Touchpad / Táctil directo**: en táctil directo el clic va donde se toca.
+- **Zoom**: agranda la imagen siguiendo al cursor.
+- **Calidad**: baja si la conexión es lenta, alta si se necesita leer texto chico.
+- **Pantalla**: aparece si la PC tiene más de un monitor.
+
+## Seguridad
+
+- El enlace lleva una clave aleatoria que **cambia cada vez** que se inicia el
+  agente. Quien tenga el enlace puede manejar la PC mientras el agente esté
+  abierto: no compartirlo ni dejar el QR a la vista.
+- Solo hay acceso mientras la ventana del agente está abierta. No se instala
+  ningún servicio ni queda nada corriendo al cerrarla.
+- Un solo dispositivo controla a la vez; si entra otro, el anterior se desconecta.
+- El tráfico viaja cifrado (HTTPS) pero pasa por los servidores de Cloudflare.
+- Usarlo únicamente en computadoras propias o con permiso de su dueño.
+
+## Limitaciones
+
+- La dirección del túnel gratuito cambia en cada inicio; hay que escanear el QR
+  de nuevo. Una dirección fija requiere una cuenta y un dominio en Cloudflare.
+- La imagen son capturas JPEG (hasta unas 12 por segundo): sirve para trabajar,
+  no para video ni juegos. No transmite sonido.
+- No puede enviar Ctrl+Alt+Supr ni manejar la pantalla de bloqueo o los
+  carteles de "Control de cuentas de usuario" de Windows.
+- Probado de punta a punta en Linux. `iniciar.bat` y el comportamiento en
+  Windows no se pudieron probar en el entorno donde se desarrolló.
