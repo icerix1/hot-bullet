@@ -434,15 +434,11 @@ async def principal(args):
     await web.SockSite(runner, sock).start()
 
     tunel = None
-    archivo_qr = None
-    try:
-        if args.local:
-            base = f"http://{ip_local()}:{puerto}"
-        else:
-            print("Abriendo tunel a internet...")
-            tunel, base = await asyncio.get_running_loop().run_in_executor(None, abrir_tunel, puerto)
-        enlace = f"{base}/#{token}"
+    archivos_qr = []
+    bucle = asyncio.get_running_loop()
 
+    def anunciar(base):
+        enlace = f"{base}/#{token}"
         print("\n" + "=" * 64)
         print(" Control remoto listo." + (" (solo red WiFi local)" if args.local else ""))
         print(" Abri este enlace en el celular:\n")
@@ -451,22 +447,63 @@ async def principal(args):
         print(" Para cortar: cerra esta ventana o apreta Ctrl+C.")
         print("=" * 64 + "\n")
         if not args.sin_qr:
-            archivo_qr = mostrar_qr(enlace)
+            archivos_qr.append(mostrar_qr(enlace))
 
+    try:
+        if args.local:
+            anunciar(f"http://{ip_local()}:{puerto}")
+        else:
+            print("Abriendo tunel a internet...")
+            tunel, base = await bucle.run_in_executor(None, abrir_tunel, puerto)
+            anunciar(base)
+
+        espera = 5
         while True:
             await asyncio.sleep(1)
-            if tunel is not None and tunel.poll() is not None:
-                print("El tunel se cerro. Volve a iniciar el agente.")
-                break
+            if tunel is None or tunel.poll() is None:
+                continue
+            # El tunel gratuito se cayo: se abre otro solo. La direccion cambia.
+            print(f"[{time.strftime('%H:%M:%S')}] El tunel se cerro. Abriendo uno nuevo...")
+            try:
+                tunel, base = await bucle.run_in_executor(None, abrir_tunel, puerto)
+            except RuntimeError:
+                print(f"No se pudo todavia. Reintento en {espera} segundos.")
+                await asyncio.sleep(espera)
+                espera = min(espera * 2, 120)
+                continue
+            espera = 5
+            print("ATENCION: la direccion cambio. Hay que escanear el codigo QR nuevo.")
+            anunciar(base)
     finally:
         if tunel is not None and tunel.poll() is None:
             tunel.terminate()
-        if archivo_qr:
+        for ruta in archivos_qr:
             try:
-                os.unlink(archivo_qr)
+                os.unlink(ruta)
             except OSError:
                 pass
         await runner.cleanup()
+
+
+def evitar_suspension():
+    """Pide al sistema que no suspenda la PC mientras el agente este abierto."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            # ES_CONTINUOUS | ES_SYSTEM_REQUIRED: vale mientras viva este proceso.
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)
+            return None
+        if sys.platform == "darwin" and shutil.which("caffeinate"):
+            return subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+        if shutil.which("systemd-inhibit"):
+            return subprocess.Popen(
+                ["systemd-inhibit", "--what=sleep:idle", "--who=Control remoto",
+                 "--why=Sesion de control remoto abierta", "sleep", "infinity"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as e:
+        print(f"No se pudo desactivar la suspension automatica: {e!r}")
+    return None
 
 
 def main():
@@ -476,6 +513,7 @@ def main():
     p.add_argument("--puerto", type=int, default=0, help="Puerto local (por defecto, uno libre).")
     p.add_argument("--sin-qr", action="store_true", help="No abrir la pagina con el codigo QR.")
     args = p.parse_args()
+    inhibidor = evitar_suspension()
     try:
         asyncio.run(principal(args))
     except KeyboardInterrupt:
@@ -483,6 +521,9 @@ def main():
     except RuntimeError as e:
         print(f"\nError: {e}")
         sys.exit(1)
+    finally:
+        if inhibidor is not None:
+            inhibidor.terminate()
     print("Control remoto detenido.")
 
 

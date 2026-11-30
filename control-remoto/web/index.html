@@ -59,7 +59,7 @@
   <button data-k="win">Win</button>
   <button data-k="c" data-mods="ctrl">Copiar</button>
   <button data-k="v" data-mods="ctrl">Pegar</button>
-  <button data-k="z" data-mods="ctrl">Deshacer</button>
+  <button data-k="z" data-mods="ctrl">Ctrl+Z</button>
   <button data-k="tab" data-mods="alt">Alt+Tab</button>
   <button data-k="f4" data-mods="alt">Alt+F4</button>
 </div>
@@ -122,13 +122,39 @@
         if (!gotFrame) { gotFrame = true; $('overlay').hidden = true; }
       } finally { send({ t: 'ack' }); }
     };
+    const mine = ws;
     ws.onclose = e => {
-      if (e.code === 4001) overlay('Enlace inválido o vencido', 'El enlace cambia cada vez que se inicia el agente en la PC. Escaneá el código QR nuevo.', false);
-      else if (e.code === 4002) overlay('Sesión tomada', 'Otro dispositivo se conectó a esta PC.', true);
-      else overlay('Desconectado', 'Verificá que el agente siga abierto en la PC y que tengas internet.', true);
+      if (ws !== mine) return;
+      if (e.code === 4001) { autoRetry = false; overlay('Enlace inválido o vencido', 'El enlace cambia cada vez que se inicia el agente en la PC. Escaneá el código QR nuevo.', false); }
+      else if (e.code === 4002) { autoRetry = false; overlay('Sesión tomada', 'Otro dispositivo se conectó a esta PC.', true); }
+      else {
+        // Reconexión automática: enseguida la primera vez, después cada vez más espaciado.
+        autoRetry = true;
+        if (gotFrame) retryDelay = 500;
+        overlay('Reconectando…', 'Verificá que el agente siga abierto en la PC y que tengas internet.', true);
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(connect, retryDelay);
+        retryDelay = Math.min(retryDelay * 2, 10000);
+      }
     };
+    keepAwake();
   }
-  $('retry').onclick = connect;
+  let autoRetry = false, retryDelay = 500, retryTimer = 0;
+  $('retry').onclick = () => { clearTimeout(retryTimer); retryDelay = 500; connect(); };
+
+  // Mantener encendida la pantalla del celular mientras la página esté a la vista.
+  let wake = null;
+  async function keepAwake() {
+    if (!('wakeLock' in navigator) || document.visibilityState !== 'visible' || wake) return;
+    try { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); }
+    catch (_) { wake = null; }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    keepAwake();
+    // Al volver a la página, reconectar ya en vez de esperar al próximo intento.
+    if (autoRetry && (!ws || ws.readyState > 1)) { clearTimeout(retryTimer); retryDelay = 500; connect(); }
+  });
 
   // ---------- vista ----------
   function layout() {

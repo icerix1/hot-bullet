@@ -59,6 +59,17 @@ Botones de abajo:
 - **Calidad**: baja si la conexión es lenta, alta si se necesita leer texto chico.
 - **Pantalla**: aparece si la PC tiene más de un monitor.
 
+## Para que no se corte
+
+- **La PC no se suspende sola** mientras el agente está abierto (la pantalla sí
+  se puede apagar). En una notebook, cerrar la tapa o quedarse sin batería la
+  suspende igual, salvo que se cambie en la configuración de energía de Windows.
+- **El celular no apaga la pantalla** mientras la página está a la vista. Esto
+  funciona con el enlace por internet (HTTPS); con `--local` el navegador no lo
+  permite.
+- Si la conexión se corta (cambio de app, bloqueo manual, falla de internet),
+  la página **se reconecta sola** al volver.
+
 ## Seguridad
 
 - El enlace lleva una clave aleatoria que **cambia cada vez** que se inicia el
@@ -73,7 +84,10 @@ Botones de abajo:
 ## Limitaciones
 
 - La dirección del túnel gratuito cambia en cada inicio; hay que escanear el QR
-  de nuevo. Una dirección fija requiere una cuenta y un dominio en Cloudflare.
+  de nuevo. Si el túnel se cae, el agente abre otro solo, pero la dirección
+  también cambia y hay que escanear el QR nuevo desde la PC. Una dirección
+  fija requiere una cuenta y un dominio en Cloudflare, o una red privada tipo
+  Tailscale usando `--local`.
 - La imagen son capturas JPEG (hasta unas 12 por segundo): sirve para trabajar,
   no para video ni juegos. No transmite sonido.
 - No puede enviar Ctrl+Alt+Supr ni manejar la pantalla de bloqueo o los
