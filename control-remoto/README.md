@@ -79,6 +79,14 @@ firewall para redes privadas.
 | Mantener apretado, o toque con dos dedos | Clic derecho |
 | Arrastrar con dos dedos | Rueda del mouse |
 
+### Desde otra computadora
+
+El mismo enlace se puede abrir en el navegador de otra PC (con Tailscale
+conectado en esa PC si se usa ese modo). Ahí se maneja con el mouse y el
+teclado normales: clic, clic derecho, rueda y teclas. Los atajos que captura
+el propio sistema o navegador (Alt+Tab, Ctrl+W, tecla Windows) no llegan a la
+PC remota; para esos están los botones de **Teclas**.
+
 Botones de abajo:
 
 - **Teclado**: abre el teclado del celular para escribir en la PC.
@@ -100,6 +108,19 @@ Botones de abajo:
     `Descargas\ControlRemoto` de la PC. Lo que se ponga en esa carpeta aparece
     en la lista y se puede bajar al celular. Máximo 2 GB por archivo (100 MB
     por el túnel de Cloudflare).
+
+## Que arranque solo con Windows
+
+Abrir `ControlRemoto.exe` y elegir la opción **4**, o ejecutar
+`ControlRemoto.exe --inicio-automatico`. Desde entonces el agente se abre
+solo, minimizado y en modo Tailscale, cada vez que se inicia sesión en
+Windows; el enlace guardado en el celular sigue sirviendo. Se desactiva con
+la misma opción 4 o con `--quitar-inicio`. Si se mueve el `.exe` de carpeta,
+hay que activarlo de nuevo.
+
+Arranca al **iniciar sesión**, no al prender la PC: si Windows pide
+contraseña, alguien tiene que escribirla (o configurar el inicio de sesión
+automático con `netplwiz`).
 
 ## Para que no se corte
 

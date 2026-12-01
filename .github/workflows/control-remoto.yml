@@ -35,6 +35,15 @@ jobs:
           agente.py
       - name: Probar ControlRemoto.exe
         run: python pruebas/prueba_humo.py dist\ControlRemoto.exe
+      - name: Probar el inicio automatico
+        shell: pwsh
+        run: |
+          $bat = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\ControlRemoto.bat"
+          dist\ControlRemoto.exe --inicio-automatico
+          Get-Content $bat
+          if (-not (Select-String -Path $bat -Pattern 'ControlRemoto.exe" --tailscale --sin-qr --esperar' -SimpleMatch)) { exit 1 }
+          dist\ControlRemoto.exe --quitar-inicio
+          if (Test-Path $bat) { exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: ControlRemoto-windows

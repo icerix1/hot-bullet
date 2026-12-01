@@ -778,7 +778,16 @@ def mostrar_qr(enlace):
 
 async def principal(args):
     if args.tailscale:
-        ip_ts = ip_tailscale()
+        limite = time.monotonic() + (600 if args.esperar else 0)
+        while True:  # al prender la PC, Tailscale puede tardar en conectar
+            try:
+                ip_ts = ip_tailscale()
+                break
+            except RuntimeError:
+                if time.monotonic() >= limite:
+                    raise
+                print("Esperando a que Tailscale se conecte...")
+                await asyncio.sleep(10)
         token = clave_fija(args.nueva_clave)
     else:
         token = secrets.token_urlsafe(24)
@@ -903,9 +912,21 @@ def main():
                    help="Dejar que la pantalla se apague y la sesion se bloquee sola por inactividad.")
     p.add_argument("--puerto", type=int, default=0, help="Puerto local (por defecto, uno libre).")
     p.add_argument("--sin-qr", action="store_true", help="No abrir la pagina con el codigo QR.")
+    p.add_argument("--inicio-automatico", action="store_true",
+                   help="Windows: abrir el agente solo al iniciar sesion (Tailscale, o WiFi con --local).")
+    p.add_argument("--quitar-inicio", action="store_true", help="Windows: desactivar el inicio automatico.")
+    p.add_argument("--esperar", action="store_true",
+                   help="Con --tailscale: esperar hasta 10 minutos a que Tailscale se conecte.")
     p.add_argument("--sin-sonido", action="store_true", help="No transmitir el sonido de la PC.")
     args = p.parse_args()
     interactivo = len(sys.argv) == 1 and sys.stdin is not None and sys.stdin.isatty()
+    if args.inicio_automatico or args.quitar_inicio:
+        try:
+            inicio_automatico(args.inicio_automatico, args)
+        except RuntimeError as e:
+            print(f"Error: {e}")
+            sys.exit(1)
+        return
     if interactivo:
         elegir_modo(args)
     inhibidor = evitar_suspension(not args.permitir_bloqueo)
@@ -931,18 +952,56 @@ def main():
     sys.exit(codigo)
 
 
+def archivo_inicio():
+    """Archivo en la carpeta Inicio de Windows que abre el agente al iniciar sesion."""
+    if sys.platform != "win32":
+        raise RuntimeError("El inicio automatico solo esta disponible en Windows.")
+    return (Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu"
+            / "Programs" / "Startup" / "ControlRemoto.bat")
+
+
+def inicio_automatico(activar, args):
+    archivo = archivo_inicio()
+    if not activar:
+        archivo.unlink(missing_ok=True)
+        print("Inicio automatico desactivado.")
+        return
+    programa = f'"{sys.executable}"' if CONGELADO else f'"{sys.executable}" "{Path(__file__).resolve()}"'
+    modo = "--local" if args.local else "--tailscale"
+    extra = " --permitir-bloqueo" if args.permitir_bloqueo else ""
+    extra += " --sin-sonido" if args.sin_sonido else ""
+    archivo.write_text(
+        "@echo off\r\nchcp 65001 >nul\r\n"
+        f'cd /d "{BASE}"\r\n'
+        f'start "Control remoto" /min {programa} {modo} --sin-qr --esperar{extra}\r\n',
+        encoding="utf-8", newline="")
+    print(f"Inicio automatico activado ({modo[2:]}): el agente se va a abrir solo,")
+    print("minimizado, cada vez que se inicie sesion en Windows.")
+    print(f"Archivo creado: {archivo}")
+
+
 def elegir_modo(args):
     """Menu para cuando se abre con doble clic, sin parametros."""
     defecto = "1" if exe_tailscale() else "2"
     print("Control remoto - como te vas a conectar?\n")
     print("  1) Tailscale: enlace fijo y privado (hay que tener Tailscale instalado)")
     print("  2) Internet con tunel de Cloudflare: el enlace cambia cada vez")
-    print("  3) Solo la red WiFi de esta PC\n")
+    print("  3) Solo la red WiFi de esta PC")
+    activo = False
+    if sys.platform == "win32":
+        activo = archivo_inicio().exists()
+        print("  4) " + ("Desactivar" if activo else "Activar")
+              + " el inicio automatico con Windows (modo Tailscale)")
+    print()
     try:
         opcion = input(f"Opcion [{defecto}]: ").strip() or defecto
     except EOFError:
         opcion = defecto
-    args.tailscale = opcion == "1"
+    if opcion == "4" and sys.platform == "win32":
+        args.tailscale = True
+        inicio_automatico(not activo, args)
+        print()
+    args.tailscale = opcion in ("1", "4")
     args.local = opcion == "3"
     print()
 

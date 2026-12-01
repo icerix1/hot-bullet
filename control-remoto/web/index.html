@@ -300,9 +300,12 @@
         g.long = true; send({ t: 'click', b: 'right', n: 1 });
         if (navigator.vibrate) navigator.vibrate(30);
       }, 550);
-    } else if (ts.length === 2 && g && !g.drag) {
+    } else if (ts.length === 2 && g) {
       clearTimeout(g.lp);
-      g.two = true; g.cy = avg(ts, 'clientY'); g.sy2 = g.cy; g.scroll = 0;
+      // Si el primer dedo ya había empezado a arrastrar, se suelta: dos dedos solo desplazan.
+      if (g.drag) { g.drag = false; send({ t: 'btn', b: 'left', down: false }); }
+      g.two = true; g.scroll = 0; g.scrollX = 0;
+      g.cy = avg(ts, 'clientY'); g.sy2 = g.cy; g.cx = avg(ts, 'clientX'); g.sx2 = g.cx;
     }
   }, { passive: false });
 
@@ -311,17 +314,20 @@
     if (!g) return;
     const ts = e.touches;
     if (g.two) {
-      if (ts.length < 2) return;
-      const y = avg(ts, 'clientY');
-      g.scroll += y - g.cy; g.cy = y;
-      if (Math.abs(y - g.sy2) > 8) g.moved2 = true;
+      if (ts.length < 2 || g.wasTwo) return;
+      const y = avg(ts, 'clientY'), x = avg(ts, 'clientX');
+      g.scroll += y - g.cy; g.cy = y; g.scrollX += x - g.cx; g.cx = x;
+      if (Math.hypot(x - g.sx2, y - g.sy2) > 8) g.moved2 = true;
       while (Math.abs(g.scroll) >= 22) { const step = Math.sign(g.scroll); send({ t: 'scroll', dx: 0, dy: step }); g.scroll -= step * 22; }
+      while (Math.abs(g.scrollX) >= 30) { const step = Math.sign(g.scrollX); send({ t: 'scroll', dx: -step, dy: 0 }); g.scrollX -= step * 30; }
       return;
     }
+    if (g.wasTwo) return;
     const p = ts[0], dx = p.clientX - g.x, dy = p.clientY - g.y;
-    if (!g.moved && Math.hypot(p.clientX - g.sx, p.clientY - g.sy) > 8) {
-      g.moved = true; clearTimeout(g.lp);
-      if (!g.long && (g.afterTap || mode === 'direct')) { g.drag = true; send({ t: 'btn', b: 'left', down: true }); }
+    if (!g.moved && Math.hypot(p.clientX - g.sx, p.clientY - g.sy) > 8) { g.moved = true; clearTimeout(g.lp); }
+    // El arrastre no empieza en los primeros 120 ms: da tiempo a apoyar el segundo dedo.
+    if (g.moved && !g.drag && !g.noDrag && !g.long && (g.afterTap || mode === 'direct') && performance.now() - g.t0 > 120) {
+      g.drag = true; send({ t: 'btn', b: 'left', down: true });
     }
     g.x = p.clientX; g.y = p.clientY;
     if (!g.moved) return;
@@ -335,7 +341,8 @@
 
   function touchEnd(e) {
     e.preventDefault();
-    if (!g || e.touches.length > 0) return;
+    if (!g) return;
+    if (e.touches.length > 0) { if (g.two) g.wasTwo = true; return; }
     clearTimeout(g.lp); flush();
     const now = performance.now();
     if (g.drag) send({ t: 'btn', b: 'left', down: false });
@@ -345,6 +352,41 @@
   }
   stage.addEventListener('touchend', touchEnd, { passive: false });
   stage.addEventListener('touchcancel', touchEnd, { passive: false });
+
+  // ---------- mouse y teclado físicos (desde otra computadora) ----------
+  const BTN = ['left', 'middle', 'right'];
+  let wheelAcc = 0, wheelAccX = 0;
+  function mousePos(e) { stage.style.cursor = 'none'; pendingPos = posAt(e.clientX, e.clientY); layout(); schedule(); }
+  stage.addEventListener('mousemove', mousePos);
+  stage.addEventListener('mousedown', e => {
+    e.preventDefault(); if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    mousePos(e); flush(); if (BTN[e.button]) send({ t: 'btn', b: BTN[e.button], down: true });
+  });
+  window.addEventListener('mouseup', e => { if (BTN[e.button]) send({ t: 'btn', b: BTN[e.button], down: false }); });
+  stage.addEventListener('contextmenu', e => e.preventDefault());
+  stage.addEventListener('wheel', e => {
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 33 : 1;  // líneas o píxeles
+    wheelAcc += e.deltaY * unit; wheelAccX += e.deltaX * unit;
+    while (Math.abs(wheelAcc) >= 50) { const st = Math.sign(wheelAcc); send({ t: 'scroll', dx: 0, dy: -st }); wheelAcc -= st * 50; }
+    while (Math.abs(wheelAccX) >= 50) { const st = Math.sign(wheelAccX); send({ t: 'scroll', dx: st, dy: 0 }); wheelAccX -= st * 50; }
+  }, { passive: false });
+
+  const KEYS = { Enter: 'enter', Escape: 'esc', Tab: 'tab', Backspace: 'backspace', Delete: 'delete', ArrowUp: 'up',
+    ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Home: 'home', End: 'end', PageUp: 'pageup', PageDown: 'pagedown' };
+  for (let i = 1; i <= 12; i++) KEYS['F' + i] = 'f' + i;
+  window.addEventListener('keydown', e => {
+    // El teclado en pantalla del celular entra por el textarea oculto; los cuadros de "Más" escriben normal.
+    if (e.target === kb || !$('extra').hidden || e.isComposing || e.key === 'Unidentified' || e.key === 'Process') return;
+    const m = []; if (e.ctrlKey) m.push('ctrl'); if (e.altKey && !e.getModifierState('AltGraph')) m.push('alt'); if (e.metaKey) m.push('win');
+    const special = KEYS[e.key];
+    if (special) { if (e.shiftKey) m.push('shift'); send({ t: 'key', k: special, mods: m }); }
+    else if ([...e.key].length === 1) {
+      if (m.length && !(e.getModifierState('AltGraph'))) { if (e.shiftKey) m.push('shift'); send({ t: 'key', k: e.key.toLowerCase(), mods: m }); }
+      else send({ t: 'text', s: e.key });
+    } else return;
+    e.preventDefault();
+  });
 
   // ---------- teclado ----------
   // El teclado del celular escribe en un textarea oculto; se manda a la PC la diferencia.
