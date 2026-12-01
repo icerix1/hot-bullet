@@ -46,6 +46,11 @@
   #overlay h1 { margin: 0; font-size: 20px; }
   #overlay p { margin: 0; color: #a6adbb; max-width: 30em; }
   #retry { padding: 12px 28px; background: #2f6feb; border-color: #2f6feb; color: #fff; }
+  #net { position: absolute; top: 8px; right: 8px; z-index: 4; display: flex; align-items: center; gap: 6px;
+    padding: 4px 9px; border-radius: 999px; background: rgba(15,17,21,.6); font-size: 12px; color: #cfd4de;
+    pointer-events: none; opacity: 0; transition: opacity .3s; }
+  #net.show { opacity: 1; }
+  #netDot { width: 9px; height: 9px; border-radius: 50%; background: #888; }
 </style>
 </head>
 <body>
@@ -53,6 +58,7 @@
   <canvas id="cv" width="16" height="9"></canvas>
   <video id="vid" hidden muted playsinline autoplay disablepictureinpicture></video>
   <svg id="cur" viewBox="0 0 18 26"><path d="M1 1v19l5-4.5 3.2 8 3-1.3-3.2-7.7H16z" fill="#fff" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/></svg>
+  <div id="net"><span id="netDot"></span><span id="netMs"></span></div>
 </div>
 <textarea id="kb" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Teclado"></textarea>
 
@@ -129,7 +135,7 @@
 
   let ws = null, mon = { w: 1920, h: 1080 }, nmon = 1, monIdx = 0;
   let cur = { x: .5, y: .5 }, view = { l: 0, t: 0, w: 1, h: 1 };
-  let zoom = 1, mode = 'pad', qIdx = 1;
+  let zoom = 1, mode = 'pad', qIdx = 1, panX = 0, panY = 0;
   let caps = { video: false, stun: null, audio: false, clip: false }, pc = null, videoOn = false, wantVideo = true, videoTimer = 0;
   const mods = new Set();
 
@@ -156,6 +162,7 @@
         if (m.t === 'rtc-off') stopVideo();
         if (m.t === 'clip') { $('clip').value = m.s; $('clipMsg').textContent = m.s ? 'Traído de la PC.' : 'El portapapeles de la PC está vacío.'; }
         if (m.t === 'clip-ok') $('clipMsg').textContent = 'Listo.';
+        if (m.t === 'pong') verPong(m.ts);
         if (m.t === 'hello') { caps = { video: !!m.video && !!window.RTCPeerConnection, stun: m.stun, audio: !!m.audio, clip: !!m.clip }; $('bVid').hidden = !caps.video; $('clipBox').hidden = !caps.clip; startVideo();
           nmon = m.monitors; $('bMon').hidden = nmon < 2; send({ t: 'cfg', q: QUALS[qIdx][0] }); }
         if (m.t === 'hello' || m.t === 'mon') { mon = { w: m.w, h: m.h }; monIdx = m.mon; $('bMon').textContent = 'Pantalla ' + (monIdx + 1); }
@@ -170,16 +177,17 @@
       } finally { send({ t: 'ack' }); }
     };
     const mine = ws;
+    pingLoop();
     ws.onclose = e => {
       if (ws !== mine) return;
-      stopVideo();
+      stopVideo(); pararPing();
       if (e.code === 4001) { autoRetry = false; overlay('Enlace inválido o vencido', 'El enlace cambia cada vez que se inicia el agente en la PC. Escaneá el código QR nuevo.', false); }
       else if (e.code === 4002) { autoRetry = false; overlay('Sesión tomada', 'Otro dispositivo se conectó a esta PC.', true); }
       else {
         // Reconexión automática: enseguida la primera vez, después cada vez más espaciado.
         autoRetry = true;
         if (gotFrame) retryDelay = 500;
-        overlay('Reconectando…', 'Verificá que el agente siga abierto en la PC y que tengas internet.', true);
+        diagnosticar();
         clearTimeout(retryTimer);
         retryTimer = setTimeout(connect, retryDelay);
         retryDelay = Math.min(retryDelay * 2, 10000);
@@ -187,6 +195,46 @@
     };
     keepAwake();
   }
+
+  // Averigua por qué se cortó, para dar un aviso útil (no distingue PC apagada de Tailscale caído).
+  async function diagnosticar() {
+    if (navigator.onLine === false) {
+      overlay('Reconectando…', 'Este celular no tiene internet. Revisá el WiFi o los datos móviles.', true);
+      return;
+    }
+    overlay('Reconectando…', 'Buscando la PC…', true);
+    try {
+      const ctrl = new AbortController();
+      const corte = setTimeout(() => ctrl.abort(), 4000);
+      await fetch('/?t=' + Date.now(), { cache: 'no-store', signal: ctrl.signal });
+      clearTimeout(corte);
+      overlay('Reconectando…', 'La PC respondió; reintentando la conexión…', true);
+    } catch (_) {
+      overlay('No se llega a la PC', 'Puede estar apagada o suspendida. Si usás Tailscale, fijate que esté'
+        + ' conectado en este celular y en la PC. Reintento solo cuando vuelva.', true);
+    }
+  }
+
+  // ---------- calidad de conexión ----------
+  let pingTimer = 0, pingPend = 0;
+  function pingLoop() {
+    pararPing();
+    const tic = () => {
+      if (!ws || ws.readyState !== 1) return;
+      if (pingPend && Date.now() - pingPend > 4000) pintarNet(null);  // sin respuesta
+      pingPend = Date.now(); send({ t: 'ping', ts: pingPend });
+    };
+    tic(); pingTimer = setInterval(tic, 2000);
+  }
+  function pararPing() { clearInterval(pingTimer); pingTimer = 0; pingPend = 0; $('net').classList.remove('show'); }
+  function verPong(ts) { pingPend = 0; pintarNet(Date.now() - ts); }
+  function pintarNet(ms) {
+    $('net').classList.add('show');
+    if (ms == null) { $('netDot').style.background = '#e5484d'; $('netMs').textContent = 'sin respuesta'; return; }
+    $('netDot').style.background = ms < 80 ? '#30a46c' : ms < 200 ? '#f5a623' : '#e5484d';
+    $('netMs').textContent = ms + ' ms';
+  }
+
   let autoRetry = false, retryDelay = 500, retryTimer = 0;
   $('retry').onclick = () => { clearTimeout(retryTimer); retryDelay = 500; connect(); };
 
@@ -264,13 +312,35 @@
     const fw = videoOn ? vid.videoWidth : cv.width, fh = videoOn ? vid.videoHeight : cv.height;
     const s = Math.min(W / fw, H / fh) * zoom, w = fw * s, h = fh * s;
     let l = (W - w) / 2, t = (H - h) / 2;
-    if (w > W) l = clamp(W / 2 - cur.x * w, W - w, 0);
-    if (h > H) t = clamp(H / 2 - cur.y * h, H - h, 0);
+    if (zoom <= 1) { panX = panY = 0; }
+    // Con zoom, la vista se desplaza con panX/panY (pellizco o arrastre de dos dedos), acotada al borde.
+    if (w > W) l = clamp((W - w) / 2 + panX, W - w, 0);
+    if (h > H) t = clamp((H - h) / 2 + panY, H - h, 0);
     view = { l, t, w, h };
     for (const el of [cv, vid]) { el.style.width = w + 'px'; el.style.height = h + 'px'; el.style.transform = `translate(${l}px,${t}px)`; }
     curEl.style.transform = `translate(${l + cur.x * w - 1}px,${t + cur.y * h - 1}px)`;
   }
   new ResizeObserver(layout).observe(stage);
+
+  // Cuando el cursor se acerca al borde con zoom, se corre la vista para seguirlo.
+  function seguirCursor() {
+    if (zoom <= 1) return;
+    const W = stage.clientWidth, H = stage.clientHeight;
+    const cx = view.l + cur.x * view.w, cy = view.t + cur.y * view.h, m = 60;
+    if (cx < m) panX += m - cx; else if (cx > W - m) panX -= cx - (W - m);
+    if (cy < m) panY += m - cy; else if (cy > H - m) panY -= cy - (H - m);
+  }
+  function setZoom(z, ax, ay) {
+    // ax,ay = punto de la pantalla (px) que debe quedar fijo al hacer zoom.
+    const W = stage.clientWidth, H = stage.clientHeight;
+    ax = ax == null ? W / 2 : ax; ay = ay == null ? H / 2 : ay;
+    const antes = view, fx = (ax - antes.l) / antes.w, fy = (ay - antes.t) / antes.h;
+    zoom = clamp(z, 1, 6);
+    layout();
+    panX += ax - (view.l + fx * view.w); panY += ay - (view.t + fy * view.h);
+    layout();
+    $('bZoom').textContent = 'Zoom ' + (Math.round(zoom * 10) / 10) + '×';
+  }
 
   // ---------- gestos ----------
   let g = null, lastTap = 0, acc = { dx: 0, dy: 0 }, pendingPos = null, raf = 0;
@@ -304,8 +374,10 @@
       clearTimeout(g.lp);
       // Si el primer dedo ya había empezado a arrastrar, se suelta: dos dedos solo desplazan.
       if (g.drag) { g.drag = false; send({ t: 'btn', b: 'left', down: false }); }
-      g.two = true; g.scroll = 0; g.scrollX = 0;
+      g.two = true; g.scroll = 0; g.scrollX = 0; g.gesto = null;
       g.cy = avg(ts, 'clientY'); g.sy2 = g.cy; g.cx = avg(ts, 'clientX'); g.sx2 = g.cx;
+      g.d0 = Math.hypot(ts[0].clientX - ts[1].clientX, ts[0].clientY - ts[1].clientY);
+      g.z0 = zoom;
     }
   }, { passive: false });
 
@@ -316,10 +388,22 @@
     if (g.two) {
       if (ts.length < 2 || g.wasTwo) return;
       const y = avg(ts, 'clientY'), x = avg(ts, 'clientX');
-      g.scroll += y - g.cy; g.cy = y; g.scrollX += x - g.cx; g.cx = x;
+      const d = Math.hypot(ts[0].clientX - ts[1].clientX, ts[0].clientY - ts[1].clientY);
+      const dx = x - g.cx, dy = y - g.cy;
+      g.cy = y; g.cx = x;
       if (Math.hypot(x - g.sx2, y - g.sy2) > 8) g.moved2 = true;
-      while (Math.abs(g.scroll) >= 22) { const step = Math.sign(g.scroll); send({ t: 'scroll', dx: 0, dy: step }); g.scroll -= step * 22; }
-      while (Math.abs(g.scrollX) >= 30) { const step = Math.sign(g.scrollX); send({ t: 'scroll', dx: -step, dy: 0 }); g.scrollX -= step * 30; }
+      // Se decide una vez: si cambia la separación de los dedos es pellizco; si se mueven juntos, arrastre.
+      if (!g.gesto) {
+        if (Math.abs(d - g.d0) > 14) g.gesto = 'pinch';
+        else if (Math.hypot(x - g.sx2, y - g.sy2) > 12) g.gesto = 'drag';
+      }
+      if (g.gesto === 'pinch') { setZoom(g.z0 * d / g.d0, x, y); return; }
+      if (g.gesto === 'drag' && zoom > 1) { panX += dx; panY += dy; layout(); return; }
+      if (g.gesto === 'drag') {
+        g.scroll += dy; g.scrollX += dx;
+        while (Math.abs(g.scroll) >= 22) { const step = Math.sign(g.scroll); send({ t: 'scroll', dx: 0, dy: step }); g.scroll -= step * 22; }
+        while (Math.abs(g.scrollX) >= 30) { const step = Math.sign(g.scrollX); send({ t: 'scroll', dx: -step, dy: 0 }); g.scrollX -= step * 30; }
+      }
       return;
     }
     if (g.wasTwo) return;
@@ -332,11 +416,12 @@
     g.x = p.clientX; g.y = p.clientY;
     if (!g.moved) return;
     if (mode === 'pad') {
-      const k = Math.max(1, mon.w / 900) * (Math.hypot(dx, dy) > 6 ? 1.8 : 1);
+      // Con zoom, el cursor se mueve más despacio para poder apuntar con precisión.
+      const k = Math.max(1, mon.w / 900) / zoom * (Math.hypot(dx, dy) > 6 ? 1.8 : 1);
       acc.dx += dx * k; acc.dy += dy * k;
       cur = { x: clamp(cur.x + dx * k / mon.w, 0, 1), y: clamp(cur.y + dy * k / mon.h, 0, 1) };
     } else pendingPos = posAt(g.x, g.y);
-    layout(); schedule();
+    seguirCursor(); layout(); schedule();
   }, { passive: false });
 
   function touchEnd(e) {
@@ -346,7 +431,7 @@
     clearTimeout(g.lp); flush();
     const now = performance.now();
     if (g.drag) send({ t: 'btn', b: 'left', down: false });
-    else if (g.two) { if (!g.moved2 && now - g.t0 < 400) send({ t: 'click', b: 'right', n: 1 }); }
+    else if (g.two) { if (!g.moved2 && !g.gesto && now - g.t0 < 400) send({ t: 'click', b: 'right', n: 1 }); }
     else if (!g.moved && !g.long) { send({ t: 'click', b: 'left', n: 1 }); lastTap = now; }
     g = null;
   }
@@ -430,7 +515,7 @@
   $('bKb').onclick = () => { document.activeElement === kb ? kb.blur() : kb.focus(); };
   $('bKeys').onclick = () => { const p = $('panel'); p.hidden = !p.hidden; $('bKeys').classList.toggle('on', !p.hidden); };
   $('bMode').onclick = () => { mode = mode === 'pad' ? 'direct' : 'pad'; $('bMode').textContent = mode === 'pad' ? 'Touchpad' : 'Táctil directo'; };
-  $('bZoom').onclick = () => { zoom = zoom >= 3 ? 1 : zoom + 1; $('bZoom').textContent = `Zoom ${zoom}×`; layout(); };
+  $('bZoom').onclick = () => { panX = panY = 0; setZoom(zoom >= 3 ? 1 : Math.floor(zoom) + 1); };
   $('bQ').onclick = () => { qIdx = (qIdx + 1) % QUALS.length; $('bQ').textContent = QUALS[qIdx][1]; send({ t: 'cfg', q: QUALS[qIdx][0] }); };
   $('bVid').onclick = () => { wantVideo = !wantVideo; wantVideo ? startVideo() : stopVideo(); };
   $('bSnd').onclick = () => { vid.muted = !vid.muted; vid.play().catch(() => {}); $('bSnd').classList.toggle('on', !vid.muted); };

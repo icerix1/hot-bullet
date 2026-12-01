@@ -56,7 +56,7 @@ for _flujo in (sys.stdout, sys.stderr):
 import mss
 import qrcode
 from aiohttp import WSMsgType, web
-from PIL import Image
+from PIL import Image, ImageDraw
 from pynput.keyboard import Controller as Teclado
 from pynput.keyboard import Key
 from pynput.mouse import Button
@@ -545,6 +545,8 @@ class Agente:
         e = self.entrada
         if t == "ack":
             estado["ack"].set()
+        elif t == "ping":
+            await estado["ws"].send_json({"t": "pong", "ts": m.get("ts")})
         elif t == "move":
             await self._entrada(e.mover, numero(m.get("dx"), 5000), numero(m.get("dy"), 5000), mon)
         elif t == "pos":
@@ -777,6 +779,7 @@ def mostrar_qr(enlace):
 
 
 async def principal(args):
+    cerrar = asyncio.Event()
     if args.tailscale:
         limite = time.monotonic() + (600 if args.esperar else 0)
         while True:  # al prender la PC, Tailscale puede tardar en conectar
@@ -815,6 +818,7 @@ async def principal(args):
     await web.SockSite(runner, sock).start()
 
     tunel = None
+    icono = None
     archivos_qr = []
     bucle = asyncio.get_running_loop()
 
@@ -845,9 +849,20 @@ async def principal(args):
             tunel, base = await bucle.run_in_executor(None, abrir_tunel, puerto)
             anunciar(base)
 
+        if args.segundo_plano:
+            print("El agente queda en segundo plano. Ícono en la bandeja (abajo a la derecha):")
+            print("clic derecho para mostrar la ventana o salir.")
+            icono = iniciar_bandeja(bucle, cerrar)
+            if sys.platform == "win32":
+                await asyncio.sleep(1)
+                _ventana_consola(False)
+
         espera = 5
-        while True:
-            await asyncio.sleep(1)
+        while not cerrar.is_set():
+            try:
+                await asyncio.wait_for(cerrar.wait(), timeout=1)
+            except asyncio.TimeoutError:
+                pass
             if tunel is None or tunel.poll() is None:
                 continue
             # El tunel gratuito se cayo: se abre otro solo. La direccion cambia.
@@ -865,12 +880,93 @@ async def principal(args):
     finally:
         if tunel is not None and tunel.poll() is None:
             tunel.terminate()
+        if icono is not None:
+            _ventana_consola(True)
+            try:
+                icono.stop()
+            except Exception:
+                pass
         for ruta in archivos_qr:
             try:
                 os.unlink(ruta)
             except OSError:
                 pass
         await runner.cleanup()
+
+
+def _ventana_consola(mostrar):
+    """Oculta o muestra la ventana negra de la consola en Windows."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        hwnd = ctypes.windll.kernel32.GetConsoleWindow()
+        if hwnd:
+            ctypes.windll.user32.ShowWindow(hwnd, 5 if mostrar else 0)  # SW_SHOW / SW_HIDE
+    except Exception:
+        pass
+
+
+def _icono_bandeja():
+    img = Image.new("RGB", (64, 64), (47, 111, 235))
+    d = ImageDraw.Draw(img)
+    d.rectangle((14, 18, 50, 40), outline=(255, 255, 255), width=3)
+    d.rectangle((26, 44, 38, 47), fill=(255, 255, 255))
+    return img
+
+
+def iniciar_bandeja(bucle, cerrar):
+    """Pone un icono en la bandeja del sistema y esconde la consola. Devuelve el icono."""
+    try:
+        import pystray
+    except Exception as e:
+        print(f"No se pudo crear el icono de bandeja ({e!r}); la ventana queda abierta.")
+        return None
+
+    def salir(icono, _elem):
+        icono.stop()
+        bucle.call_soon_threadsafe(cerrar.set)
+
+    menu = pystray.Menu(
+        pystray.MenuItem("Mostrar ventana", lambda i, e: _ventana_consola(True)),
+        pystray.MenuItem("Ocultar ventana", lambda i, e: _ventana_consola(False)),
+        pystray.MenuItem("Salir", salir),
+    )
+    icono = pystray.Icon("control_remoto", _icono_bandeja(), "Control remoto", menu)
+    threading.Thread(target=icono.run, daemon=True).start()
+    return icono
+
+
+def tarea_windows():
+    return "ControlRemoto"
+
+
+def instalar_servicio(activar, args):
+    """Instala/quita una tarea programada de Windows que abre el agente al iniciar sesion.
+
+    Con permisos elevados (/RL HIGHEST), para poder manejar tambien ventanas de
+    programas abiertos como administrador sin un cartel de permiso en cada arranque.
+    """
+    if sys.platform != "win32":
+        raise RuntimeError("El servicio solo esta disponible en Windows.")
+    nombre = tarea_windows()
+    if not activar:
+        subprocess.run(["schtasks", "/Delete", "/TN", nombre, "/F"], check=False)
+        print("Servicio quitado.")
+        return
+    programa = f'\\"{sys.executable}\\"' if CONGELADO else f'\\"{sys.executable}\\" \\"{Path(__file__).resolve()}\\"'
+    modo = "--local" if args.local else "--tailscale"
+    extra = " --permitir-bloqueo" if args.permitir_bloqueo else ""
+    extra += " --sin-sonido" if args.sin_sonido else ""
+    comando = f'cmd /c cd /d \\"{BASE}\\" && {programa} {modo} --sin-qr --esperar --segundo-plano{extra}'
+    r = subprocess.run(["schtasks", "/Create", "/TN", nombre, "/TR", comando,
+                        "/SC", "ONLOGON", "/RL", "HIGHEST", "/F"], check=False)
+    if r.returncode != 0:
+        raise RuntimeError("No se pudo crear el servicio. Probá abrir el programa como administrador.")
+    print(f"Servicio instalado ({modo[2:]}, con permisos de administrador).")
+    print("Se va a abrir solo, oculto, cada vez que inicies sesión en Windows.")
+    print("Se quita con la opción del menú o con --quitar-servicio.")
 
 
 def evitar_suspension(pantalla_activa=True):
@@ -918,11 +1014,23 @@ def main():
     p.add_argument("--esperar", action="store_true",
                    help="Con --tailscale: esperar hasta 10 minutos a que Tailscale se conecte.")
     p.add_argument("--sin-sonido", action="store_true", help="No transmitir el sonido de la PC.")
+    p.add_argument("--segundo-plano", action="store_true",
+                   help="Windows: esconder la ventana y dejar un icono en la bandeja del sistema.")
+    p.add_argument("--instalar-servicio", action="store_true",
+                   help="Windows: instalar como tarea programada con permisos de administrador.")
+    p.add_argument("--quitar-servicio", action="store_true", help="Windows: quitar el servicio.")
     args = p.parse_args()
     interactivo = len(sys.argv) == 1 and sys.stdin is not None and sys.stdin.isatty()
     if args.inicio_automatico or args.quitar_inicio:
         try:
             inicio_automatico(args.inicio_automatico, args)
+        except RuntimeError as e:
+            print(f"Error: {e}")
+            sys.exit(1)
+        return
+    if args.instalar_servicio or args.quitar_servicio:
+        try:
+            instalar_servicio(args.instalar_servicio, args)
         except RuntimeError as e:
             print(f"Error: {e}")
             sys.exit(1)
@@ -973,7 +1081,7 @@ def inicio_automatico(activar, args):
     archivo.write_text(
         "@echo off\r\nchcp 65001 >nul\r\n"
         f'cd /d "{BASE}"\r\n'
-        f'start "Control remoto" /min {programa} {modo} --sin-qr --esperar{extra}\r\n',
+        f'start "Control remoto" /min {programa} {modo} --sin-qr --esperar --segundo-plano{extra}\r\n',
         encoding="utf-8", newline="")
     print(f"Inicio automatico activado ({modo[2:]}): el agente se va a abrir solo,")
     print("minimizado, cada vez que se inicie sesion en Windows.")
@@ -992,6 +1100,7 @@ def elegir_modo(args):
         activo = archivo_inicio().exists()
         print("  4) " + ("Desactivar" if activo else "Activar")
               + " el inicio automatico con Windows (modo Tailscale)")
+        print("  5) Instalar/quitar como servicio con permisos de administrador (modo Tailscale)")
     print()
     try:
         opcion = input(f"Opcion [{defecto}]: ").strip() or defecto
@@ -1000,9 +1109,23 @@ def elegir_modo(args):
     if opcion == "4" and sys.platform == "win32":
         args.tailscale = True
         inicio_automatico(not activo, args)
-        print()
-    args.tailscale = opcion in ("1", "4")
+        input("\nListo. Apreta Enter para cerrar.")
+        sys.exit(0)
+    if opcion == "5" and sys.platform == "win32":
+        args.tailscale = True
+        instalado = subprocess.run(["schtasks", "/Query", "/TN", tarea_windows()],
+                                   capture_output=True).returncode == 0
+        try:
+            instalar_servicio(not instalado, args)
+        except RuntimeError as e:
+            print(f"Error: {e}")
+        input("\nListo. Apreta Enter para cerrar.")
+        sys.exit(0)
+    args.tailscale = opcion in ("1", "4", "5")
     args.local = opcion == "3"
+    # En Windows, al abrir con doble clic se queda en segundo plano con icono en la bandeja.
+    if sys.platform == "win32" and not args.segundo_plano:
+        args.segundo_plano = True
     print()
 
 

@@ -2,6 +2,12 @@ plugins {
     id 'com.android.application'
 }
 
+// Firma propia y estable: el keystore se pasa por variables de entorno en CI
+// (ver README, "Firma estable"). Sin él, se usa la firma de depuración, que
+// cambia en cada máquina y obliga a desinstalar antes de actualizar.
+def rutaFirma = System.getenv('CONTROLREMOTO_KEYSTORE')
+def hayFirma = rutaFirma != null && new File(rutaFirma).exists()
+
 android {
     namespace 'app.controlremoto'
     compileSdk 34
@@ -12,6 +18,24 @@ android {
         targetSdk 34
         versionCode 1
         versionName '1.0'
+    }
+    signingConfigs {
+        if (hayFirma) {
+            propia {
+                storeFile file(rutaFirma)
+                storePassword System.getenv('CONTROLREMOTO_KEYSTORE_PASS')
+                keyAlias System.getenv('CONTROLREMOTO_KEY_ALIAS') ?: 'controlremoto'
+                keyPassword(System.getenv('CONTROLREMOTO_KEY_PASS')
+                        ?: System.getenv('CONTROLREMOTO_KEYSTORE_PASS'))
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            if (hayFirma) {
+                signingConfig signingConfigs.propia
+            }
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

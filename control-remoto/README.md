@@ -77,7 +77,11 @@ firewall para redes privadas.
 | Dos toques seguidos | Doble clic |
 | Toque y enseguida arrastrar | Arrastrar con el botón apretado |
 | Mantener apretado, o toque con dos dedos | Clic derecho |
-| Arrastrar con dos dedos | Rueda del mouse |
+| Arrastrar con dos dedos | Rueda del mouse (y, con zoom, mover la vista) |
+| Pellizcar con dos dedos | Acercar o alejar la imagen |
+
+Arriba a la derecha hay un punto de color con el retardo de la conexión:
+verde es fluido, amarillo va con demora, rojo es lento o sin respuesta.
 
 ### App para Android (opcional)
 
@@ -89,12 +93,38 @@ Artifacts → `ControlRemoto-android`).
 1. Pasar la APK al celular y abrirla. Android pide permitir la instalación
    desde ese origen; Play Protect puede advertir que no conoce la app.
 2. Abrir la app, tocar **Escanear código QR** y apuntar al QR de la PC.
-3. El botón **Atrás** del celular ofrece cambiar el enlace o salir.
+3. El botón **Atrás** del celular abre el menú: cambiar de PC, activar o
+   desactivar el desbloqueo, o salir.
 
-Requiere Android 10 o superior. Cada compilación se firma con una clave
-distinta, así que para instalar una versión nueva hay que desinstalar la
-anterior (y volver a escanear el QR). Los cambios de la página no necesitan
-reinstalar la app, porque la página la sirve la PC.
+La app agrega sobre la página web:
+
+- **Varias PCs guardadas.** Cada QR nuevo queda en una lista con el nombre que
+  le pongas ("Oficina", "Casa"); se elige cuál abrir.
+- **Huella o PIN al abrir.** Si el celular tiene huella o PIN, la app lo pide
+  al entrar, así nadie que agarre el celular desbloqueado maneja tu PC. Se
+  desactiva desde el menú de Atrás.
+- **Pantalla completa y siempre encendida.**
+
+Requiere Android 10 o superior. Los cambios de la página no necesitan
+reinstalar la app, porque la sirve la PC. Para que las actualizaciones de la
+app se instalen encima sin desinstalar, hay que configurar una firma estable
+(ver abajo); sin eso, cada compilación sale con una firma distinta y hay que
+desinstalar la anterior.
+
+### Firma estable de la app (opcional)
+
+Para que las versiones nuevas de la APK se instalen sobre la anterior, se
+firma siempre con la misma clave, guardada como secreto en GitHub:
+
+1. En Settings → Secrets and variables → Actions del repositorio, crear:
+   - `ANDROID_KEYSTORE_B64`: el keystore en base64.
+   - `ANDROID_KEYSTORE_PASS`: su contraseña.
+   - `ANDROID_KEY_ALIAS`: el alias (por defecto `controlremoto`).
+2. La próxima compilación ya firma con esa clave.
+
+Sin estos secretos, la app se firma con la clave de depuración, que cambia
+entre compilaciones. **Guardá el keystore**: si se pierde, no se pueden
+publicar actualizaciones que se instalen encima.
 
 ### Desde otra computadora
 
@@ -138,6 +168,35 @@ hay que activarlo de nuevo.
 Arranca al **iniciar sesión**, no al prender la PC: si Windows pide
 contraseña, alguien tiene que escribirla (o configurar el inicio de sesión
 automático con `netplwiz`).
+
+### En segundo plano (sin ventana)
+
+Al abrir `ControlRemoto.exe` con doble clic, después de mostrar el QR la
+ventana negra se esconde y queda un **ícono en la bandeja del sistema** (abajo
+a la derecha, junto al reloj). Clic derecho en el ícono para mostrar la
+ventana de nuevo o para salir. Así no molesta mientras lo usás. El inicio
+automático y el servicio también arrancan en segundo plano.
+
+### Como servicio con permisos de administrador (opción 5)
+
+La opción **5** del menú (o `ControlRemoto.exe --instalar-servicio`) lo
+instala como **tarea programada de Windows** que se abre sola al iniciar
+sesión, con permisos de administrador. Qué cambia respecto del inicio
+automático común:
+
+- Arranca **con permisos elevados**, así que puede manejar también ventanas de
+  programas abiertos como administrador, sin pedir permiso en cada arranque
+  (es lo que antes requería `iniciar-admin.bat`).
+- Queda registrado en el sistema, no en una carpeta que se puede vaciar.
+
+Lo que **sigue sin poder hacer**, porque Windows no deja que un programa común
+llegue ahí: mostrar la **pantalla de bloqueo** ni la de inicio de sesión, y
+ver o aceptar los carteles de **"Control de cuentas de usuario" (UAC)**. Esos
+aparecen en una pantalla protegida aparte que no se captura ni se controla a
+distancia. Para que la PC quede del todo sola hay que, además, desactivar el
+bloqueo por inactividad (ya lo hace el agente) y configurar el inicio de
+sesión automático de Windows. Se quita con la misma opción 5 o con
+`--quitar-servicio`.
 
 ## Para que no se corte
 

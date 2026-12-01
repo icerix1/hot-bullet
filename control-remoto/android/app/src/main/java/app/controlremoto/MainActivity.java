@@ -5,12 +5,16 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentValues;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Insets;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.provider.MediaStore;
 import android.text.InputType;
 import android.view.Gravity;
@@ -31,22 +35,29 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import com.google.zxing.integration.android.IntentIntegrator;
 import com.google.zxing.integration.android.IntentResult;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Muestra la pagina del agente de la PC en pantalla completa.
- * Guarda el enlace, lo lee de un codigo QR y mantiene la pantalla encendida.
+ * Muestra la página del agente de la PC en pantalla completa.
+ * Guarda varias PCs, lee el enlace de un QR, mantiene la pantalla encendida
+ * y, si el celular tiene huella o PIN, pide desbloquear al abrir.
  */
 public class MainActivity extends Activity {
     private static final int PEDIR_ARCHIVO = 7001;
@@ -56,12 +67,15 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private FrameLayout raiz;
     private WebView web;
+    private ScrollView panelAjustes;
     private LinearLayout ajustes;
-    private EditText campo;
+    private LinearLayout listaPcs;
     private TextView aviso;
     private ValueCallback<Uri[]> esperaArchivo;
     private String enlace = "";
     private boolean conectado = false;
+    private boolean desbloqueado = false;
+    private String enlacePendiente;
 
     @Override
     protected void onCreate(Bundle guardado) {
@@ -74,7 +88,6 @@ public class MainActivity extends Activity {
         crearAjustes();
 
         if (Build.VERSION.SDK_INT >= 30) {
-            // La app dibuja de borde a borde y deja lugar a mano para barras y teclado.
             getWindow().setDecorFitsSystemWindows(false);
             raiz.setOnApplyWindowInsetsListener((v, insets) -> {
                 Insets b = insets.getInsets(WindowInsets.Type.systemBars()
@@ -84,15 +97,8 @@ public class MainActivity extends Activity {
             });
         }
 
-        enlace = prefs.getString("enlace", "");
-        String compartido = enlaceCompartido(getIntent());
-        if (compartido != null) {
-            usar(compartido);
-        } else if (!enlace.isEmpty()) {
-            conectar();
-        } else {
-            mostrarAjustes(null);
-        }
+        enlacePendiente = enlaceCompartido(getIntent());
+        pedirDesbloqueo();
     }
 
     @Override
@@ -100,11 +106,14 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         String compartido = enlaceCompartido(intent);
         if (compartido != null) {
-            usar(compartido);
+            if (desbloqueado) {
+                usar(compartido);
+            } else {
+                enlacePendiente = compartido;
+            }
         }
     }
 
-    /** Devuelve el enlace si la app se abrio con "Compartir" desde otra app. */
     private String enlaceCompartido(Intent intent) {
         if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) {
             return null;
@@ -112,7 +121,122 @@ public class MainActivity extends Activity {
         return intent.getStringExtra(Intent.EXTRA_TEXT);
     }
 
-    // ---------- pagina ----------
+    // ---------- desbloqueo con huella o PIN ----------
+
+    /** True si el celular puede pedir huella o PIN (hay con qué autenticar). */
+    private boolean puedeAutenticar() {
+        BiometricManager bm = getSystemService(BiometricManager.class);
+        if (bm == null) {
+            return false;
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            int tipos = BiometricManager.Authenticators.BIOMETRIC_WEAK
+                    | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+            return bm.canAuthenticate(tipos) == BiometricManager.BIOMETRIC_SUCCESS;
+        }
+        return bm.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS;
+    }
+
+    private void pedirDesbloqueo() {
+        boolean activo = prefs.getBoolean("bloqueo", true);
+        if (!activo || !puedeAutenticar()) {
+            trasDesbloqueo();
+            return;
+        }
+        BiometricPrompt.Builder b = new BiometricPrompt.Builder(this)
+                .setTitle("Control remoto")
+                .setDescription("Desbloqueá para manejar tu PC");
+        if (Build.VERSION.SDK_INT >= 30) {
+            b.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK
+                    | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+        } else {
+            b.setDeviceCredentialAllowed(true);
+        }
+        b.build().authenticate(new CancellationSignal(), getMainExecutor(),
+                new BiometricPrompt.AuthenticationCallback() {
+                    @Override
+                    public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult r) {
+                        trasDesbloqueo();
+                    }
+
+                    @Override
+                    public void onAuthenticationError(int code, CharSequence msg) {
+                        // Cancelado o demasiados intentos: no se entra.
+                        finish();
+                    }
+                });
+    }
+
+    private void trasDesbloqueo() {
+        desbloqueado = true;
+        if (enlacePendiente != null) {
+            String e = enlacePendiente;
+            enlacePendiente = null;
+            usar(e);
+            return;
+        }
+        enlace = pcActual();
+        if (!enlace.isEmpty()) {
+            conectar();
+        } else {
+            mostrarAjustes(null);
+        }
+    }
+
+    // ---------- lista de PCs guardadas ----------
+
+    private JSONArray pcs() {
+        try {
+            return new JSONArray(prefs.getString("pcs", "[]"));
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    private void guardarPcs(JSONArray lista) {
+        prefs.edit().putString("pcs", lista.toString()).apply();
+    }
+
+    private String pcActual() {
+        JSONArray lista = pcs();
+        int i = prefs.getInt("ultima", 0);
+        if (i < 0 || i >= lista.length()) {
+            i = 0;
+        }
+        return lista.length() > 0 ? lista.optJSONObject(i).optString("enlace", "") : "";
+    }
+
+    /** Agrega o actualiza una PC por su enlace (misma clave base = misma PC) y la deja activa. */
+    private void recordarPc(String url, String nombre) {
+        JSONArray lista = pcs();
+        Uri u = Uri.parse(url);
+        int encontrada = -1;
+        for (int i = 0; i < lista.length(); i++) {
+            Uri v = Uri.parse(lista.optJSONObject(i).optString("enlace"));
+            if (v.getHost() != null && v.getHost().equals(u.getHost()) && v.getPort() == u.getPort()) {
+                encontrada = i;
+                break;
+            }
+        }
+        try {
+            JSONObject pc = encontrada >= 0 ? lista.getJSONObject(encontrada) : new JSONObject();
+            pc.put("enlace", url);
+            if (nombre != null && !nombre.trim().isEmpty()) {
+                pc.put("nombre", nombre.trim());
+            } else if (!pc.has("nombre")) {
+                pc.put("nombre", u.getHost() == null ? "PC" : u.getHost());
+            }
+            if (encontrada < 0) {
+                lista.put(pc);
+                encontrada = lista.length() - 1;
+            }
+            guardarPcs(lista);
+            prefs.edit().putInt("ultima", encontrada).apply();
+        } catch (Exception ignorado) {
+        }
+    }
+
+    // ---------- página ----------
 
     private void crearWeb() {
         web = new WebView(this);
@@ -134,10 +258,9 @@ public class MainActivity extends Activity {
                 if (mismoSitio) {
                     return false;
                 }
-                try {  // cualquier otro sitio se abre en el navegador, no adentro de la app
+                try {
                     startActivity(new Intent(Intent.ACTION_VIEW, destino));
                 } catch (Exception ignorado) {
-                    // sin navegador instalado: no hacer nada
                 }
                 return true;
             }
@@ -177,7 +300,7 @@ public class MainActivity extends Activity {
 
     private void conectar() {
         conectado = true;
-        ajustes.setVisibility(View.GONE);
+        panelAjustes.setVisibility(View.GONE);
         web.setVisibility(View.VISIBLE);
         web.loadUrl(enlace);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -192,9 +315,39 @@ public class MainActivity extends Activity {
                     + " con la clave después del signo #.");
             return;
         }
-        enlace = m.group();
-        prefs.edit().putString("enlace", enlace).apply();
-        conectar();
+        final String url = m.group();
+        // Al agregar una PC nueva se le puede poner un nombre.
+        if (yaExiste(url)) {
+            recordarPc(url, null);
+            enlace = url;
+            conectar();
+            return;
+        }
+        final EditText campoNombre = new EditText(this);
+        campoNombre.setHint("Nombre (por ejemplo: Oficina)");
+        campoNombre.setSingleLine(true);
+        new AlertDialog.Builder(this)
+                .setTitle("Nombre de esta PC")
+                .setView(campoNombre)
+                .setPositiveButton("Guardar", (d, w) -> {
+                    recordarPc(url, campoNombre.getText().toString());
+                    enlace = url;
+                    conectar();
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private boolean yaExiste(String url) {
+        Uri u = Uri.parse(url);
+        JSONArray lista = pcs();
+        for (int i = 0; i < lista.length(); i++) {
+            Uri v = Uri.parse(lista.optJSONObject(i).optString("enlace"));
+            if (v.getHost() != null && v.getHost().equals(u.getHost()) && v.getPort() == u.getPort()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ---------- pantalla de ajustes ----------
@@ -218,7 +371,6 @@ public class MainActivity extends Activity {
     private void crearAjustes() {
         ajustes = new LinearLayout(this);
         ajustes.setOrientation(LinearLayout.VERTICAL);
-        ajustes.setGravity(Gravity.CENTER_VERTICAL);
         ajustes.setPadding(dp(24), dp(24), dp(24), dp(24));
         ajustes.setBackgroundColor(FONDO);
 
@@ -230,53 +382,118 @@ public class MainActivity extends Activity {
 
         aviso = new TextView(this);
         aviso.setTextColor(0xFFA6ADBB);
-        aviso.setPadding(0, dp(8), 0, dp(16));
+        aviso.setPadding(0, dp(8), 0, dp(8));
         ajustes.addView(aviso);
 
-        campo = new EditText(this);
-        campo.setHint("Enlace de la PC");
-        campo.setSingleLine(true);
-        campo.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        ajustes.addView(campo);
+        listaPcs = new LinearLayout(this);
+        listaPcs.setOrientation(LinearLayout.VERTICAL);
+        ajustes.addView(listaPcs);
 
-        ajustes.addView(boton("Escanear código QR", v -> {
-            IntentIntegrator lector = new IntentIntegrator(this);
-            lector.setDesiredBarcodeFormats(IntentIntegrator.QR_CODE);
-            lector.setPrompt("Apuntá al código QR que muestra la PC");
-            lector.setBeepEnabled(false);
-            lector.setOrientationLocked(false);
-            lector.initiateScan();
-        }));
+        ajustes.addView(boton("Escanear código QR", v -> escanear()));
         ajustes.addView(boton("Pegar enlace copiado", v -> {
             ClipboardManager c = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             ClipData datos = c.getPrimaryClip();
             if (datos != null && datos.getItemCount() > 0) {
                 CharSequence t = datos.getItemAt(0).coerceToText(this);
-                campo.setText(t == null ? "" : t.toString().trim());
+                usar(t == null ? "" : t.toString());
+            } else {
+                Toast.makeText(this, "No hay nada copiado", Toast.LENGTH_SHORT).show();
             }
         }));
-        ajustes.addView(boton("Conectar", v -> usar(campo.getText().toString())));
 
-        raiz.addView(ajustes, new FrameLayout.LayoutParams(
+        panelAjustes = new ScrollView(this);
+        panelAjustes.setBackgroundColor(FONDO);
+        panelAjustes.addView(ajustes);
+        raiz.addView(panelAjustes, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        ajustes.setVisibility(View.GONE);
+        panelAjustes.setVisibility(View.GONE);
+    }
+
+    private void escanear() {
+        IntentIntegrator lector = new IntentIntegrator(this);
+        lector.setDesiredBarcodeFormats(IntentIntegrator.QR_CODE);
+        lector.setPrompt("Apuntá al código QR que muestra la PC");
+        lector.setBeepEnabled(false);
+        lector.setOrientationLocked(false);
+        lector.initiateScan();
+    }
+
+    private void pintarLista() {
+        listaPcs.removeAllViews();
+        JSONArray lista = pcs();
+        if (lista.length() > 0) {
+            TextView t = new TextView(this);
+            t.setText("Tus PCs:");
+            t.setTextColor(0xFFE8EAF0);
+            t.setPadding(0, dp(8), 0, 0);
+            listaPcs.addView(t);
+        }
+        for (int i = 0; i < lista.length(); i++) {
+            JSONObject pc = lista.optJSONObject(i);
+            final String url = pc.optString("enlace");
+            final String nombre = pc.optString("nombre", "PC");
+            final int idx = i;
+            LinearLayout fila = new LinearLayout(this);
+            fila.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            flp.topMargin = dp(10);
+            fila.setLayoutParams(flp);
+
+            Button abrir = new Button(this);
+            abrir.setText(nombre);
+            abrir.setAllCaps(false);
+            abrir.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            abrir.setLayoutParams(alp);
+            abrir.setOnClickListener(v -> {
+                prefs.edit().putInt("ultima", idx).apply();
+                enlace = url;
+                conectar();
+            });
+            fila.addView(abrir);
+
+            Button borrar = new Button(this);
+            borrar.setText("✕");
+            borrar.setOnClickListener(v -> new AlertDialog.Builder(this)
+                    .setMessage("¿Quitar \"" + nombre + "\" de la lista?")
+                    .setPositiveButton("Quitar", (d, w) -> {
+                        JSONArray nueva = new JSONArray();
+                        JSONArray act = pcs();
+                        for (int j = 0; j < act.length(); j++) {
+                            if (j != idx) {
+                                nueva.put(act.optJSONObject(j));
+                            }
+                        }
+                        guardarPcs(nueva);
+                        prefs.edit().putInt("ultima", 0).apply();
+                        pintarLista();
+                    })
+                    .setNegativeButton("Cancelar", null)
+                    .show());
+            fila.addView(borrar);
+            listaPcs.addView(fila);
+        }
     }
 
     private void mostrarAjustes(String mensaje) {
         conectado = false;
         web.loadUrl("about:blank");
         web.setVisibility(View.GONE);
-        campo.setText(enlace);
+        pintarLista();
+        boolean hayPcs = pcs().length() > 0;
         aviso.setText(mensaje != null ? mensaje
-                : "Abrí el agente en la PC y escaneá el código QR que muestra. El enlace queda guardado.");
-        ajustes.setVisibility(View.VISIBLE);
+                : hayPcs ? "Elegí una PC o agregá otra."
+                : "Abrí el agente en la PC y escaneá el código QR que muestra. Queda guardado.");
+        panelAjustes.setVisibility(View.VISIBLE);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         pantallaCompleta(false);
     }
 
     private void pantallaCompleta(boolean activar) {
         if (Build.VERSION.SDK_INT < 30) {
-            return;  // en Android 10 se dejan las barras: ocultarlas rompe el ajuste al teclado
+            return;
         }
         WindowInsetsController c = getWindow().getInsetsController();
         if (c == null) {
@@ -304,11 +521,26 @@ public class MainActivity extends Activity {
             finish();
             return;
         }
+        boolean bloqueo = prefs.getBoolean("bloqueo", true);
+        List<String> ops = new ArrayList<>();
+        ops.add("Cambiar de PC");
+        ops.add(bloqueo ? "Desactivar huella/PIN al abrir" : "Pedir huella/PIN al abrir");
+        ops.add("Salir");
+        ops.add("Cancelar");
         new AlertDialog.Builder(this)
-                .setItems(new String[]{"Cambiar el enlace de la PC", "Salir", "Cancelar"}, (d, cual) -> {
+                .setItems(ops.toArray(new String[0]), (DialogInterface d, int cual) -> {
                     if (cual == 0) {
                         mostrarAjustes(null);
                     } else if (cual == 1) {
+                        if (!bloqueo && !puedeAutenticar()) {
+                            Toast.makeText(this, "Primero configurá una huella o un PIN en el celular",
+                                    Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        prefs.edit().putBoolean("bloqueo", !bloqueo).apply();
+                        Toast.makeText(this, !bloqueo ? "Va a pedir desbloqueo al abrir"
+                                : "No va a pedir desbloqueo", Toast.LENGTH_SHORT).show();
+                    } else if (cual == 2) {
                         finish();
                     }
                 })
@@ -365,14 +597,13 @@ public class MainActivity extends Activity {
         super.onActivityResult(pedido, resultado, datos);
     }
 
-    // ---------- funciones que la pagina le pide a la app ----------
+    // ---------- funciones que la página le pide a la app ----------
 
     private void cartel(String texto) {
         runOnUiThread(() -> Toast.makeText(this, texto, Toast.LENGTH_LONG).show());
     }
 
     private class Puente {
-        /** Baja un archivo de la carpeta compartida de la PC a Descargas del celular. */
         @JavascriptInterface
         public void bajar(String nombre) {
             final String origen = enlace;
