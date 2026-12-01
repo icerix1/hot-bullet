@@ -160,7 +160,7 @@ Botones de abajo:
 
 Abrir `ControlRemoto.exe` y elegir la opción **4**, o ejecutar
 `ControlRemoto.exe --inicio-automatico`. Desde entonces el agente se abre
-solo, minimizado y en modo Tailscale, cada vez que se inicia sesión en
+solo y oculto, en modo Tailscale, cada vez que se inicia sesión en
 Windows; el enlace guardado en el celular sigue sirviendo. Se desactiva con
 la misma opción 4 o con `--quitar-inicio`. Si se mueve el `.exe` de carpeta,
 hay que activarlo de nuevo.
@@ -169,13 +169,20 @@ Arranca al **iniciar sesión**, no al prender la PC: si Windows pide
 contraseña, alguien tiene que escribirla (o configurar el inicio de sesión
 automático con `netplwiz`).
 
-### En segundo plano (sin ventana)
+### En segundo plano u oculto
 
-Al abrir `ControlRemoto.exe` con doble clic, después de mostrar el QR la
-ventana negra se esconde y queda un **ícono en la bandeja del sistema** (abajo
-a la derecha, junto al reloj). Clic derecho en el ícono para mostrar la
-ventana de nuevo o para salir. Así no molesta mientras lo usás. El inicio
-automático y el servicio también arrancan en segundo plano.
+Al abrir `ControlRemoto.exe` con doble clic, después de mostrar el QR pregunta
+cómo querés que quede mientras funciona:
+
+- **Con ícono en la bandeja** (abajo a la derecha, junto al reloj): clic
+  derecho para mostrar la ventana de nuevo o salir.
+- **Totalmente oculto**: sin ventana ni ícono. Se cierra desde el Administrador
+  de tareas (proceso "ControlRemoto") o al apagar/reiniciar la PC. El QR igual
+  se abre en el navegador para que puedas escanearlo.
+
+El inicio automático y el servicio (opciones 4 y 5) arrancan **ocultos**.
+Aun oculto, el proceso sigue figurando como "ControlRemoto" en el
+Administrador de tareas: no se esconde de ahí.
 
 ### Como servicio con permisos de administrador (opción 5)
 
