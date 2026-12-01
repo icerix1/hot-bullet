@@ -49,7 +49,7 @@ if sys.platform == "win32":
 
 for _flujo in (sys.stdout, sys.stderr):
     try:
-        _flujo.reconfigure(encoding="utf-8", errors="replace")
+        _flujo.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     except Exception:
         pass
 
