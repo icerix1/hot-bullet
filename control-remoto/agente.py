@@ -849,7 +849,12 @@ async def principal(args):
             tunel, base = await bucle.run_in_executor(None, abrir_tunel, puerto)
             anunciar(base)
 
-        if args.segundo_plano:
+        if args.oculto:
+            # Sin ventana ni icono. Se cierra desde el Administrador de tareas
+            # (proceso "ControlRemoto") o al cerrar sesion / reiniciar.
+            print("El agente queda oculto, sin ventana ni icono.")
+            _ventana_consola(False)
+        elif args.segundo_plano:
             print("El agente queda en segundo plano. Ícono en la bandeja (abajo a la derecha):")
             print("clic derecho para mostrar la ventana o salir.")
             icono = iniciar_bandeja(bucle, cerrar)
@@ -959,7 +964,7 @@ def instalar_servicio(activar, args):
     modo = "--local" if args.local else "--tailscale"
     extra = " --permitir-bloqueo" if args.permitir_bloqueo else ""
     extra += " --sin-sonido" if args.sin_sonido else ""
-    comando = f'cmd /c cd /d \\"{BASE}\\" && {programa} {modo} --sin-qr --esperar --segundo-plano{extra}'
+    comando = f'cmd /c cd /d \\"{BASE}\\" && {programa} {modo} --sin-qr --esperar --oculto{extra}'
     r = subprocess.run(["schtasks", "/Create", "/TN", nombre, "/TR", comando,
                         "/SC", "ONLOGON", "/RL", "HIGHEST", "/F"], check=False)
     if r.returncode != 0:
@@ -1016,6 +1021,8 @@ def main():
     p.add_argument("--sin-sonido", action="store_true", help="No transmitir el sonido de la PC.")
     p.add_argument("--segundo-plano", action="store_true",
                    help="Windows: esconder la ventana y dejar un icono en la bandeja del sistema.")
+    p.add_argument("--oculto", action="store_true",
+                   help="Windows: correr sin ventana ni icono (se cierra desde el Administrador de tareas).")
     p.add_argument("--instalar-servicio", action="store_true",
                    help="Windows: instalar como tarea programada con permisos de administrador.")
     p.add_argument("--quitar-servicio", action="store_true", help="Windows: quitar el servicio.")
@@ -1081,7 +1088,7 @@ def inicio_automatico(activar, args):
     archivo.write_text(
         "@echo off\r\nchcp 65001 >nul\r\n"
         f'cd /d "{BASE}"\r\n'
-        f'start "Control remoto" /min {programa} {modo} --sin-qr --esperar --segundo-plano{extra}\r\n',
+        f'start "Control remoto" /min {programa} {modo} --sin-qr --esperar --oculto{extra}\r\n',
         encoding="utf-8", newline="")
     print(f"Inicio automatico activado ({modo[2:]}): el agente se va a abrir solo,")
     print("minimizado, cada vez que se inicie sesion en Windows.")
@@ -1123,9 +1130,20 @@ def elegir_modo(args):
         sys.exit(0)
     args.tailscale = opcion in ("1", "4", "5")
     args.local = opcion == "3"
-    # En Windows, al abrir con doble clic se queda en segundo plano con icono en la bandeja.
-    if sys.platform == "win32" and not args.segundo_plano:
-        args.segundo_plano = True
+    # En Windows, al abrir con doble clic, elegir como queda mientras funciona.
+    if sys.platform == "win32" and not (args.segundo_plano or args.oculto):
+        print("\n¿Cómo querés que quede mientras funciona?")
+        print("  1) Con un ícono en la bandeja (lo mostrás o lo cerrás con un clic)")
+        print("  2) Totalmente oculto, sin ventana ni ícono")
+        print("     (se cierra desde el Administrador de tareas, o al apagar la PC)")
+        try:
+            vista = input("Opcion [1]: ").strip() or "1"
+        except EOFError:
+            vista = "1"
+        if vista == "2":
+            args.oculto = True
+        else:
+            args.segundo_plano = True
     print()
 
 
