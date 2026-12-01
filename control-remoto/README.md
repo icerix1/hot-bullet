@@ -79,6 +79,23 @@ firewall para redes privadas.
 | Mantener apretado, o toque con dos dedos | Clic derecho |
 | Arrastrar con dos dedos | Rueda del mouse |
 
+### App para Android (opcional)
+
+`ControlRemoto.apk` muestra la misma página dentro de una app: pantalla
+completa, pantalla siempre encendida, enlace guardado y lector de QR propio.
+Se arma en GitHub junto con el `.exe` (Actions → última ejecución →
+Artifacts → `ControlRemoto-android`).
+
+1. Pasar la APK al celular y abrirla. Android pide permitir la instalación
+   desde ese origen; Play Protect puede advertir que no conoce la app.
+2. Abrir la app, tocar **Escanear código QR** y apuntar al QR de la PC.
+3. El botón **Atrás** del celular ofrece cambiar el enlace o salir.
+
+Requiere Android 10 o superior. Cada compilación se firma con una clave
+distinta, así que para instalar una versión nueva hay que desinstalar la
+anterior (y volver a escanear el QR). Los cambios de la página no necesitan
+reinstalar la app, porque la página la sirve la PC.
+
 ### Desde otra computadora
 
 El mismo enlace se puede abrir en el navegador de otra PC (con Tailscale
