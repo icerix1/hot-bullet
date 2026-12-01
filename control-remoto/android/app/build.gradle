@@ -1,0 +1,28 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'app.controlremoto'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'app.controlremoto'
+        minSdk 29
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    lint {
+        abortOnError false
+    }
+}
+
+dependencies {
+    // Lector de codigos QR
+    implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
+}

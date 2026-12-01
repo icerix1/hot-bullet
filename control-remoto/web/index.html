@@ -443,6 +443,7 @@
   $('cPaste').onclick = () => { $('clipMsg').textContent = '…'; send({ t: 'clip-set', s: $('clip').value, pegar: true }); };
   $('cCopy').onclick = async () => {
     const c = $('clip');
+    if (window.ControlRemotoApp) { ControlRemotoApp.copiar(c.value); $('clipMsg').textContent = 'Copiado en el celular.'; return; }
     try { await navigator.clipboard.writeText(c.value); }
     catch (_) { c.focus(); c.select(); document.execCommand('copy'); }  // sin HTTPS
     $('clipMsg').textContent = 'Copiado en el celular.';
@@ -468,6 +469,8 @@
     } catch (_) { $('fileMsg').textContent = 'No se pudo leer la lista de archivos.'; }
   }
   async function download(name) {
+    // Dentro de la app Android, la descarga la hace la app y queda en Descargas.
+    if (window.ControlRemotoApp) { ControlRemotoApp.bajar(name); $('fileMsg').textContent = 'Bajando ' + name + ' a Descargas…'; return; }
     $('fileMsg').textContent = 'Bajando ' + name + '…';
     try {
       const r = await fetch('/archivo/' + encodeURIComponent(name), { headers: auth });

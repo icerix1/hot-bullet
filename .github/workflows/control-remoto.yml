@@ -49,3 +49,59 @@ jobs:
           name: ControlRemoto-windows
           path: control-remoto/dist/ControlRemoto.exe
           if-no-files-found: error
+
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: control-remoto
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Armar la APK
+        working-directory: control-remoto/android
+        run: |
+          gradle --no-daemon assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../ControlRemoto.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ControlRemoto-android
+          path: control-remoto/ControlRemoto.apk
+          if-no-files-found: error
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Iniciar el agente en esta maquina
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb
+          python -m pip install -q -r requirements.txt -r requirements-video.txt
+          nohup xvfb-run -a -s "-screen 0 1280x720x24" python -u agente.py --local --sin-qr --puerto 8799 --sin-sonido > agente.log 2>&1 &
+          sleep 8; cat agente.log
+      - name: Habilitar KVM para el emulador
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Probar la APK en un emulador
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          working-directory: control-remoto
+          script: bash pruebas/prueba_android.sh ControlRemoto.apk agente.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prueba-android
+          path: |
+            control-remoto/captura-android.png
+            control-remoto/logcat.txt
+            control-remoto/agente.log
