@@ -52,7 +52,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           dist\ControlRemoto.exe --quitar-servicio
           schtasks /Query /TN ControlRemoto 2>$null
-          if ($LASTEXITCODE -eq 0) { exit 1 }
+          if ($LASTEXITCODE -eq 0) { Write-Error "el servicio sigue existiendo"; exit 1 }
+          exit 0
       - uses: actions/upload-artifact@v4
         with:
           name: ControlRemoto-windows
