@@ -10,7 +10,9 @@ Cloudflare (cloudflared). Con --local solo queda disponible en la red WiFi.
 """
 import argparse
 import asyncio
+import array
 import base64
+import collections
 import fractions
 import hmac
 import ipaddress
@@ -29,6 +31,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 import webbrowser
 import zlib
@@ -63,7 +66,7 @@ try:  # video en tiempo real (opcional): si falta, se usan solo imagenes JPEG
     import aiortc.codecs.h264 as _h264
     import aiortc.codecs.vpx as _vpx
     import av
-    from aiortc import (RTCConfiguration, RTCIceServer, RTCPeerConnection,
+    from aiortc import (MediaStreamTrack, RTCConfiguration, RTCIceServer, RTCPeerConnection,
                         RTCSessionDescription, VideoStreamTrack)
 
     # Los limites de fabrica son bajos para texto de pantalla.
@@ -72,11 +75,20 @@ try:  # video en tiempo real (opcional): si falta, se usan solo imagenes JPEG
         _codec.MAX_BITRATE = 6_000_000
     HAY_VIDEO = True
 except Exception:
-    VideoStreamTrack = object
+    VideoStreamTrack = MediaStreamTrack = object
     HAY_VIDEO = False
 
-BASE = Path(__file__).resolve().parent
-WEB = BASE / "web"
+try:  # portapapeles (opcional)
+    import pyperclip
+except Exception:
+    pyperclip = None
+
+# Empaquetado como .exe (PyInstaller): la pagina va adentro del ejecutable y los
+# archivos propios (clave, cloudflared) quedan en la carpeta del .exe.
+CONGELADO = getattr(sys, "frozen", False)
+BASE = Path(sys.executable).resolve().parent if CONGELADO else Path(__file__).resolve().parent
+WEB = (Path(getattr(sys, "_MEIPASS", BASE)) if CONGELADO else BASE) / "web"
+LIMITE_SUBIDA = 2 * 1024 ** 3
 
 CALIDADES = {"low": (960, 35), "mid": (1280, 50), "high": (1920, 70)}
 FPS_MAX = 12
@@ -192,6 +204,103 @@ class PistaPantalla(VideoStreamTrack):
         return cuadro
 
 
+class FuenteSonido:
+    """Graba en un hilo lo que suena por los parlantes de la PC (bloques de 20 ms)."""
+
+    BLOQUE = 960  # muestras por bloque a 48 kHz
+
+    def __init__(self):
+        self.cola = collections.deque(maxlen=10)
+        self.error = None
+        self.activo = True
+        threading.Thread(target=self._hilo, daemon=True).start()
+
+    def _hilo(self):
+        try:
+            if os.environ.get("CONTROL_REMOTO_SONIDO_PRUEBA"):
+                self._tono()
+                return
+            if sys.platform == "win32":
+                import ctypes
+
+                ctypes.windll.ole32.CoInitializeEx(None, 0)
+            import warnings
+
+            import numpy as np
+            import soundcard as sc
+
+            warnings.filterwarnings("ignore", category=sc.SoundcardRuntimeWarning)
+            parlante = sc.default_speaker()
+            entrada = sc.get_microphone(id=str(parlante.name), include_loopback=True)
+            with entrada.recorder(samplerate=48000, channels=2, blocksize=self.BLOQUE) as grabador:
+                while self.activo:
+                    datos = grabador.record(numframes=self.BLOQUE)
+                    self.cola.append((np.clip(datos, -1, 1) * 32767).astype("<i2").tobytes())
+        except Exception as e:
+            self.error = e
+            print(f"Aviso: no se puede transmitir el sonido de la PC ({e!r}).")
+
+    def _tono(self):
+        """Tono de prueba, para verificar la transmision sin placa de sonido."""
+        fase = 0
+        while self.activo:
+            bloque = array.array("h")
+            for _ in range(self.BLOQUE):
+                v = int(8000 * math.sin(fase * 2 * math.pi * 440 / 48000))
+                bloque.extend((v, v))
+                fase += 1
+            self.cola.append(bloque.tobytes())
+            time.sleep(0.02)
+
+
+class PistaSonido(MediaStreamTrack):
+    """Pista de audio WebRTC con el sonido de la PC."""
+
+    kind = "audio"
+    SILENCIO = bytes(FuenteSonido.BLOQUE * 4)
+
+    def __init__(self, fuente):
+        super().__init__()
+        self.fuente = fuente
+        self.inicio = None
+        self.n = 0
+
+    async def recv(self):
+        if self.inicio is None:
+            self.inicio = time.monotonic()
+            self.fuente.cola.clear()
+        self.n += 1
+        espera = self.inicio + self.n * 0.02 - time.monotonic()
+        if espera > 0:
+            await asyncio.sleep(espera)
+        try:
+            pcm = self.fuente.cola.popleft()
+        except IndexError:  # nada sonando: WASAPI no entrega datos durante el silencio
+            pcm = self.SILENCIO
+        cuadro = av.AudioFrame(format="s16", layout="stereo", samples=FuenteSonido.BLOQUE)
+        cuadro.planes[0].update(pcm)
+        cuadro.sample_rate = 48000
+        cuadro.pts = self.n * FuenteSonido.BLOQUE
+        cuadro.time_base = fractions.Fraction(1, 48000)
+        return cuadro
+
+
+def carpeta_compartida():
+    """Carpeta de la PC para intercambiar archivos con el celular."""
+    base = Path.home() / "Downloads"
+    if not base.is_dir():
+        base = Path.home()
+    carpeta = base / "ControlRemoto"
+    carpeta.mkdir(exist_ok=True)
+    return carpeta
+
+
+def nombre_seguro(nombre):
+    """Solo el nombre del archivo, sin rutas ni caracteres que Windows rechaza."""
+    nombre = re.sub(r'[\x00-\x1f<>:"/\\|?*]', "_", str(nombre)).strip(" .")
+    return nombre[:150]
+
+
 class Entrada:
     """Mouse y teclado. Se usa siempre desde un unico hilo."""
 
@@ -260,9 +369,18 @@ class Entrada:
 
 
 class Agente:
-    def __init__(self, token, stun=False):
+    def __init__(self, token, stun=False, sonido=True):
         self.token = token
         self.stun = stun
+        self.sonido = FuenteSonido() if (sonido and HAY_VIDEO) else None
+        self.carpeta = carpeta_compartida()
+        self.clip = False
+        if pyperclip is not None:
+            try:  # en Linux hace falta xclip o similar
+                pyperclip.paste()
+                self.clip = True
+            except Exception:
+                pass
         self.pantalla = Pantalla()
         self.entrada = Entrada()
         self.hilo_captura = ThreadPoolExecutor(1)
@@ -282,7 +400,7 @@ class Agente:
         )
 
     async def ws(self, request):
-        ws = web.WebSocketResponse(heartbeat=20, max_msg_size=64 * 1024)
+        ws = web.WebSocketResponse(heartbeat=20, max_msg_size=1024 * 1024)
         await ws.prepare(request)
 
         try:
@@ -306,7 +424,8 @@ class Agente:
                   "video": False, "pc": None, "ws": ws}
         await ws.send_json({"t": "hello", "monitors": len(mons), "mon": 0,
                             "w": mons[0]["width"], "h": mons[0]["height"],
-                            "video": HAY_VIDEO, "stun": STUN if self.stun else None})
+                            "video": HAY_VIDEO, "stun": STUN if self.stun else None,
+                            "audio": self._hay_sonido(), "clip": self.clip})
         transmision = asyncio.create_task(self._transmitir(ws, estado))
         try:
             async for msg in ws:
@@ -326,6 +445,62 @@ class Agente:
                 self.activo = None
             print(f"[{time.strftime('%H:%M:%S')}] Dispositivo desconectado.")
         return ws
+
+    def _hay_sonido(self):
+        return self.sonido is not None and self.sonido.error is None
+
+    # ---------- archivos ----------
+
+    def _autorizado(self, request):
+        dado = request.headers.get("X-Clave", "")
+        return hmac.compare_digest(dado.encode(), self.token.encode())
+
+    def _listar(self):
+        archivos = [f for f in self.carpeta.iterdir() if f.is_file() and not f.name.endswith(".part")]
+        archivos.sort(key=lambda f: f.stat().st_mtime, reverse=True)
+        return [{"n": f.name, "tam": f.stat().st_size} for f in archivos[:200]]
+
+    async def archivos(self, request):
+        if not self._autorizado(request):
+            return web.Response(status=403)
+        return web.json_response({"carpeta": str(self.carpeta), "archivos": self._listar()},
+                                 headers={"Cache-Control": "no-store"})
+
+    async def bajar(self, request):
+        if not self._autorizado(request):
+            return web.Response(status=403)
+        nombre = nombre_seguro(request.match_info["nombre"])
+        ruta = self.carpeta / nombre
+        if not nombre or ruta.parent != self.carpeta or not ruta.is_file():
+            return web.Response(status=404)
+        return web.FileResponse(ruta, headers={"Cache-Control": "no-store"})
+
+    async def subir(self, request):
+        if not self._autorizado(request):
+            return web.Response(status=403)
+        nombre = nombre_seguro(urllib.parse.unquote(request.headers.get("X-Nombre", "")))
+        if not nombre:
+            return web.Response(status=400)
+        destino = self.carpeta / nombre
+        n = 1
+        while destino.exists():  # no pisar archivos existentes
+            destino = self.carpeta / f"{Path(nombre).stem} ({n}){Path(nombre).suffix}"
+            n += 1
+        parcial = destino.with_name(destino.name + ".part")
+        total = 0
+        try:
+            with open(parcial, "wb") as f:
+                async for trozo in request.content.iter_chunked(256 * 1024):
+                    total += len(trozo)
+                    if total > LIMITE_SUBIDA:
+                        raise ValueError("archivo demasiado grande")
+                    f.write(trozo)
+            parcial.replace(destino)
+        except Exception:
+            parcial.unlink(missing_ok=True)
+            return web.Response(status=413 if total > LIMITE_SUBIDA else 500)
+        print(f"[{time.strftime('%H:%M:%S')}] Archivo recibido: {destino}")
+        return web.json_response({"n": destino.name})
 
     async def _cerrar_video(self, estado):
         pc, estado["pc"], estado["video"] = estado["pc"], None, False
@@ -352,6 +527,8 @@ class Agente:
 
         try:
             pc.addTrack(PistaPantalla(self, estado))
+            if self._hay_sonido() and "m=audio" in sdp:
+                pc.addTrack(PistaSonido(self.sonido))
             await pc.setRemoteDescription(RTCSessionDescription(sdp=sdp, type="offer"))
             await pc.setLocalDescription(await pc.createAnswer())
             await ws.send_json({"t": "rtc-answer", "sdp": pc.localDescription.sdp})
@@ -388,6 +565,18 @@ class Agente:
         elif t == "key":
             mods = m.get("mods") if isinstance(m.get("mods"), list) else []
             await self._entrada(e.tecla, m.get("k"), mods)
+        elif t == "clip-get" and self.clip:
+            try:
+                texto = await self._entrada(pyperclip.paste)
+            except Exception:
+                texto = ""
+            await estado["ws"].send_json({"t": "clip", "s": str(texto or "")[:200_000]})
+        elif t == "clip-set" and self.clip:
+            if isinstance(m.get("s"), str):
+                await self._entrada(pyperclip.copy, m["s"][:200_000])
+                if m.get("pegar"):
+                    await self._entrada(e.tecla, "v", ["ctrl"])
+                await estado["ws"].send_json({"t": "clip-ok"})
         elif t == "rtc-offer":
             if HAY_VIDEO and isinstance(m.get("sdp"), str):
                 asyncio.create_task(self._negociar_video(estado, m["sdp"]))
@@ -523,15 +712,20 @@ def ip_local():
         s.close()
 
 
+def exe_tailscale():
+    exe = shutil.which("tailscale")
+    if exe:
+        return exe
+    candidatos = [
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tailscale" / "tailscale.exe",
+        Path("/Applications/Tailscale.app/Contents/MacOS/Tailscale"),
+    ]
+    return next((str(c) for c in candidatos if c.exists()), None)
+
+
 def ip_tailscale():
     """Direccion de esta PC dentro de la red privada de Tailscale."""
-    exe = shutil.which("tailscale")
-    if not exe:
-        candidatos = [
-            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tailscale" / "tailscale.exe",
-            Path("/Applications/Tailscale.app/Contents/MacOS/Tailscale"),
-        ]
-        exe = next((str(c) for c in candidatos if c.exists()), None)
+    exe = exe_tailscale()
     if not exe:
         raise RuntimeError("No se encontro Tailscale en esta PC. Instalalo desde "
                            "https://tailscale.com/download e inicia sesion.")
@@ -588,10 +782,13 @@ async def principal(args):
         token = clave_fija(args.nueva_clave)
     else:
         token = secrets.token_urlsafe(24)
-    agente = Agente(token, stun=not (args.tailscale or args.local))
+    agente = Agente(token, stun=not (args.tailscale or args.local), sonido=not args.sin_sonido)
     app = web.Application()
     app.router.add_get("/", agente.pagina)
     app.router.add_get("/ws", agente.ws)
+    app.router.add_get("/archivos", agente.archivos)
+    app.router.add_get("/archivo/{nombre}", agente.bajar)
+    app.router.add_post("/subir", agente.subir)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
 
@@ -622,6 +819,7 @@ async def principal(args):
         if args.tailscale:
             print(" Este enlace es fijo: guardalo en el celular. Solo funciona con")
             print(" Tailscale conectado en el celular.")
+        print(f" Carpeta para pasar archivos: {agente.carpeta}")
         print(" Quien tenga el enlace puede manejar esta PC. No lo compartas.")
         print(" Para cortar: cerra esta ventana o apreta Ctrl+C.")
         print("=" * 64 + "\n")
@@ -705,21 +903,48 @@ def main():
                    help="Dejar que la pantalla se apague y la sesion se bloquee sola por inactividad.")
     p.add_argument("--puerto", type=int, default=0, help="Puerto local (por defecto, uno libre).")
     p.add_argument("--sin-qr", action="store_true", help="No abrir la pagina con el codigo QR.")
+    p.add_argument("--sin-sonido", action="store_true", help="No transmitir el sonido de la PC.")
     args = p.parse_args()
+    interactivo = len(sys.argv) == 1 and sys.stdin is not None and sys.stdin.isatty()
+    if interactivo:
+        elegir_modo(args)
     inhibidor = evitar_suspension(not args.permitir_bloqueo)
     if not HAY_VIDEO:
         print("Aviso: no esta instalado el modulo de video (aiortc); se usan imagenes fijas.")
+    codigo = 0
     try:
         asyncio.run(principal(args))
     except KeyboardInterrupt:
         pass
     except RuntimeError as e:
         print(f"\nError: {e}")
-        sys.exit(1)
+        codigo = 1
     finally:
         if inhibidor is not None:
             inhibidor.terminate()
     print("Control remoto detenido.")
+    if CONGELADO and interactivo:  # que la ventana no se cierre sin dejar leer el error
+        try:
+            input("Apreta Enter para cerrar.")
+        except EOFError:
+            pass
+    sys.exit(codigo)
+
+
+def elegir_modo(args):
+    """Menu para cuando se abre con doble clic, sin parametros."""
+    defecto = "1" if exe_tailscale() else "2"
+    print("Control remoto - como te vas a conectar?\n")
+    print("  1) Tailscale: enlace fijo y privado (hay que tener Tailscale instalado)")
+    print("  2) Internet con tunel de Cloudflare: el enlace cambia cada vez")
+    print("  3) Solo la red WiFi de esta PC\n")
+    try:
+        opcion = input(f"Opcion [{defecto}]: ").strip() or defecto
+    except EOFError:
+        opcion = defecto
+    args.tailscale = opcion == "1"
+    args.local = opcion == "3"
+    print()
 
 
 if __name__ == "__main__":

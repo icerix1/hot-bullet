@@ -30,7 +30,17 @@
   #bar button { flex: 1 0 auto; }
   button:active { background: #2d3446; }
   button.on { background: #2f6feb; border-color: #2f6feb; color: #fff; }
-  #overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+  #extra { position: fixed; inset: 0; z-index: 5; overflow-y: auto; padding: 16px; background: #0f1115;
+    display: flex; flex-direction: column; gap: 10px; }
+  #extra h2 { margin: 12px 0 0; font-size: 16px; }
+  #extra p { margin: 0; color: #a6adbb; font-size: 13px; word-break: break-word; }
+  #extra .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  #extra .row button { flex: 1 1 30%; }
+  #clip { width: 100%; height: 110px; border-radius: 10px; border: 1px solid #2c3240; background: #171a21;
+    color: inherit; font: inherit; padding: 10px; user-select: text; -webkit-user-select: text; }
+  #files { display: flex; flex-direction: column; gap: 6px; }
+  #files button { text-align: left; white-space: normal; word-break: break-all; }
+  #overlay { z-index: 9; position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
     justify-content: center; gap: 16px; padding: 24px; text-align: center; background: rgba(15,17,21,.94); }
   #overlay[hidden] { display: none; }
   #overlay h1 { margin: 0; font-size: 20px; }
@@ -74,8 +84,35 @@
   <button id="bZoom">Zoom 1×</button>
   <button id="bQ">Calidad media</button>
   <button id="bVid" hidden>Video</button>
+  <button id="bSnd" hidden>Sonido</button>
   <button id="bMon" hidden>Pantalla 1</button>
+  <button id="bMore">Más</button>
 </nav>
+
+<div id="extra" hidden>
+  <div class="row"><button id="xClose">← Volver a la pantalla</button></div>
+  <div id="clipBox">
+    <h2>Portapapeles</h2>
+    <p>Texto para pasar entre el celular y la PC.</p>
+    <textarea id="clip" spellcheck="false" placeholder="Pegá o escribí acá…"></textarea>
+    <div class="row">
+      <button id="cGet">Traer de la PC</button>
+      <button id="cSet">Copiar en la PC</button>
+      <button id="cPaste">Pegar en la PC</button>
+      <button id="cCopy">Copiar en el celular</button>
+    </div>
+    <p id="clipMsg"></p>
+  </div>
+  <h2>Archivos</h2>
+  <p id="folder"></p>
+  <div class="row">
+    <button id="fSend">Enviar archivos a la PC</button>
+    <button id="fRefresh">Actualizar lista</button>
+  </div>
+  <input id="fInput" type="file" multiple hidden>
+  <p id="fileMsg"></p>
+  <div id="files"></div>
+</div>
 
 <div id="overlay">
   <h1 id="oTitle">Conectando…</h1>
@@ -93,7 +130,7 @@
   let ws = null, mon = { w: 1920, h: 1080 }, nmon = 1, monIdx = 0;
   let cur = { x: .5, y: .5 }, view = { l: 0, t: 0, w: 1, h: 1 };
   let zoom = 1, mode = 'pad', qIdx = 1;
-  let caps = { video: false, stun: null }, pc = null, videoOn = false, wantVideo = true, videoTimer = 0;
+  let caps = { video: false, stun: null, audio: false, clip: false }, pc = null, videoOn = false, wantVideo = true, videoTimer = 0;
   const mods = new Set();
 
   const send = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
@@ -117,7 +154,9 @@
         const m = JSON.parse(e.data);
         if (m.t === 'rtc-answer' && pc) { pc.setRemoteDescription({ type: 'answer', sdp: m.sdp }).catch(() => stopVideo()); }
         if (m.t === 'rtc-off') stopVideo();
-        if (m.t === 'hello') { caps = { video: !!m.video && !!window.RTCPeerConnection, stun: m.stun }; $('bVid').hidden = !caps.video; startVideo();
+        if (m.t === 'clip') { $('clip').value = m.s; $('clipMsg').textContent = m.s ? 'Traído de la PC.' : 'El portapapeles de la PC está vacío.'; }
+        if (m.t === 'clip-ok') $('clipMsg').textContent = 'Listo.';
+        if (m.t === 'hello') { caps = { video: !!m.video && !!window.RTCPeerConnection, stun: m.stun, audio: !!m.audio, clip: !!m.clip }; $('bVid').hidden = !caps.video; $('clipBox').hidden = !caps.clip; startVideo();
           nmon = m.monitors; $('bMon').hidden = nmon < 2; send({ t: 'cfg', q: QUALS[qIdx][0] }); }
         if (m.t === 'hello' || m.t === 'mon') { mon = { w: m.w, h: m.h }; monIdx = m.mon; $('bMon').textContent = 'Pantalla ' + (monIdx + 1); }
         if (m.t === 'cur') { cur = { x: m.x, y: m.y }; layout(); }
@@ -176,6 +215,7 @@
     vid.srcObject = null; vid.hidden = true; cv.hidden = false;
     $('bVid').textContent = wantVideo ? 'Video' : 'Imagen fija';
     $('bVid').classList.remove('on');
+    $('bSnd').hidden = true;
     layout();
   }
   async function startVideo() {
@@ -184,9 +224,12 @@
     const mine = pc = new RTCPeerConnection({ iceServers: caps.stun ? [{ urls: caps.stun }] : [] });
     try {
       pc.addTransceiver('video', { direction: 'recvonly' });
+      if (caps.audio) pc.addTransceiver('audio', { direction: 'recvonly' });
       pc.ontrack = e => {
         try { e.receiver.jitterBufferTarget = 0; } catch (_) {}
-        vid.srcObject = e.streams[0] || new MediaStream([e.track]);
+        // Video y audio en un mismo stream: el sonido arranca silenciado hasta tocar "Sonido".
+        if (!vid.srcObject) vid.srcObject = new MediaStream();
+        vid.srcObject.addTrack(e.track);
         vid.play().catch(() => {});
       };
       pc.onconnectionstatechange = () => { if (pc === mine && ['failed', 'closed'].includes(mine.connectionState)) stopVideo(); };
@@ -208,6 +251,7 @@
       send({ t: 'cfg', video: true });
       vid.hidden = false; cv.hidden = true; $('overlay').hidden = true;
       $('bVid').textContent = 'Video'; $('bVid').classList.add('on');
+      $('bSnd').hidden = !caps.audio; $('bSnd').classList.toggle('on', !vid.muted);
     }
     layout();
   }
@@ -347,6 +391,73 @@
   $('bZoom').onclick = () => { zoom = zoom >= 3 ? 1 : zoom + 1; $('bZoom').textContent = `Zoom ${zoom}×`; layout(); };
   $('bQ').onclick = () => { qIdx = (qIdx + 1) % QUALS.length; $('bQ').textContent = QUALS[qIdx][1]; send({ t: 'cfg', q: QUALS[qIdx][0] }); };
   $('bVid').onclick = () => { wantVideo = !wantVideo; wantVideo ? startVideo() : stopVideo(); };
+  $('bSnd').onclick = () => { vid.muted = !vid.muted; vid.play().catch(() => {}); $('bSnd').classList.toggle('on', !vid.muted); };
+  $('bMore').onclick = () => { kb.blur(); $('extra').hidden = false; loadFiles(); };
+  $('xClose').onclick = () => { $('extra').hidden = true; };
+
+  // ---------- portapapeles ----------
+  $('cGet').onclick = () => { $('clipMsg').textContent = '…'; send({ t: 'clip-get' }); };
+  $('cSet').onclick = () => { $('clipMsg').textContent = '…'; send({ t: 'clip-set', s: $('clip').value }); };
+  $('cPaste').onclick = () => { $('clipMsg').textContent = '…'; send({ t: 'clip-set', s: $('clip').value, pegar: true }); };
+  $('cCopy').onclick = async () => {
+    const c = $('clip');
+    try { await navigator.clipboard.writeText(c.value); }
+    catch (_) { c.focus(); c.select(); document.execCommand('copy'); }  // sin HTTPS
+    $('clipMsg').textContent = 'Copiado en el celular.';
+  };
+
+  // ---------- archivos ----------
+  const auth = { 'X-Clave': token };
+  const size = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+  async function loadFiles() {
+    try {
+      const r = await fetch('/archivos', { headers: auth, cache: 'no-store' });
+      if (!r.ok) throw 0;
+      const d = await r.json();
+      $('folder').textContent = 'Carpeta en la PC: ' + d.carpeta + '. Lo que pongas ahí se puede bajar desde acá.';
+      const box = $('files'); box.textContent = '';
+      for (const f of d.archivos) {
+        const b = document.createElement('button');
+        b.textContent = `↓ ${f.n} (${size(f.tam)})`;
+        b.onclick = () => download(f.n);
+        box.appendChild(b);
+      }
+      if (!d.archivos.length) $('fileMsg').textContent = 'La carpeta está vacía.';
+    } catch (_) { $('fileMsg').textContent = 'No se pudo leer la lista de archivos.'; }
+  }
+  async function download(name) {
+    $('fileMsg').textContent = 'Bajando ' + name + '…';
+    try {
+      const r = await fetch('/archivo/' + encodeURIComponent(name), { headers: auth });
+      if (!r.ok) throw 0;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(await r.blob()); a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      $('fileMsg').textContent = 'Bajado: ' + name;
+    } catch (_) { $('fileMsg').textContent = 'No se pudo bajar ' + name; }
+  }
+  function upload(file) {
+    return new Promise((ok, fail) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', '/subir');
+      x.setRequestHeader('X-Clave', token);
+      x.setRequestHeader('X-Nombre', encodeURIComponent(file.name));
+      x.upload.onprogress = e => { if (e.lengthComputable) $('fileMsg').textContent = `Enviando ${file.name}: ${Math.round(100 * e.loaded / e.total)} %`; };
+      x.onload = () => x.status === 200 ? ok() : fail();
+      x.onerror = fail;
+      x.send(file);
+    });
+  }
+  $('fSend').onclick = () => $('fInput').click();
+  $('fRefresh').onclick = () => { $('fileMsg').textContent = ''; loadFiles(); };
+  $('fInput').onchange = async () => {
+    let done = 0; const list = [...$('fInput').files];
+    for (const f of list) { try { await upload(f); done++; } catch (_) {} }
+    $('fInput').value = '';
+    await loadFiles();
+    $('fileMsg').textContent = done === list.length ? `Enviado a la PC (${done}).` : `Se enviaron ${done} de ${list.length}.`;
+  };
   $('bMon').onclick = () => send({ t: 'cfg', mon: (monIdx + 1) % nmon });
 
   // Para depurar/automatizar desde la consola.

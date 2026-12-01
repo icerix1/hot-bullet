@@ -15,7 +15,20 @@ Es independiente del juego: todo vive en esta carpeta.
   (`cloudflared`), así que no hay que abrir puertos en el router ni tener un
   servidor propio.
 
-## Uso en Windows
+## Uso en Windows con el .exe (sin instalar Python)
+
+`ControlRemoto.exe` trae todo adentro. Se arma solo en GitHub cada vez que
+cambia esta carpeta: en la página del repositorio, pestaña **Actions** →
+"control-remoto (Windows)" → última ejecución en verde → **Artifacts** →
+`ControlRemoto-windows`.
+
+Doble clic en `ControlRemoto.exe` y elegir cómo conectarse (Tailscale,
+internet o WiFi). Como no está firmado, Windows SmartScreen puede mostrar
+"Windows protegió su PC": tocar "Más información" → "Ejecutar de todas formas".
+Acepta los mismos parámetros que `iniciar.bat` (por ejemplo
+`ControlRemoto.exe --tailscale`).
+
+## Uso en Windows con Python
 
 1. Instalar [Python](https://www.python.org/downloads/) marcando la casilla
    **"Add python.exe to PATH"** (solo la primera vez).
@@ -78,7 +91,15 @@ Botones de abajo:
   real (más fluido, menos datos). "Imagen fija" manda capturas sueltas, más
   lentas pero a veces más nítidas. Si el video no logra conectar, pasa solo a
   imagen fija.
+- **Sonido**: activa el sonido de la PC en el celular (solo en modo Video).
 - **Pantalla**: aparece si la PC tiene más de un monitor.
+- **Más**: portapapeles y archivos.
+  - *Portapapeles*: "Traer de la PC" muestra el texto copiado en la PC;
+    "Copiar en la PC" / "Pegar en la PC" mandan el texto del cuadro.
+  - *Archivos*: "Enviar archivos a la PC" los guarda en la carpeta
+    `Descargas\ControlRemoto` de la PC. Lo que se ponga en esa carpeta aparece
+    en la lista y se puede bajar al celular. Máximo 2 GB por archivo (100 MB
+    por el túnel de Cloudflare).
 
 ## Para que no se corte
 
@@ -115,8 +136,9 @@ Botones de abajo:
 - El video viaja directo entre la PC y el celular (WebRTC). Con Tailscale o
   en el mismo WiFi conecta siempre; por el túnel de Cloudflare depende de los
   routers de cada lado y, si no puede, queda en imagen fija. En ese modo se
-  consulta un servidor STUN público de Google para encontrar el camino. No
-  transmite sonido.
+  consulta un servidor STUN público de Google para encontrar el camino.
+- El sonido se toma de la salida de audio predeterminada de Windows. Esa parte
+  no se pudo probar con una placa de sonido real.
 - **Pantalla de bloqueo:** si la sesión se bloquea igual (Win+L, reinicio,
   cierre de sesión) no se puede desbloquear desde el celular. Windows muestra
   esa pantalla en un escritorio protegido al que un programa común no llega.
