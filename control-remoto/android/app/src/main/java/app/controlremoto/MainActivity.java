@@ -307,8 +307,15 @@ public class MainActivity extends Activity {
         pantallaCompleta(true);
     }
 
-    /** Valida y guarda un enlace (escaneado, pegado o compartido) y se conecta. */
     private void usar(String texto) {
+        usar(texto, false);
+    }
+
+    /**
+     * Valida y guarda un enlace y se conecta. Con preguntarNombre, si la PC es
+     * nueva, pide un nombre primero (solo al escanear o pegar a mano).
+     */
+    private void usar(String texto, boolean preguntarNombre) {
         Matcher m = URL_EN_TEXTO.matcher(texto == null ? "" : texto.trim());
         if (!m.find() || !m.group().contains("#")) {
             mostrarAjustes("Ese no parece el enlace de la PC. Tiene que empezar con http y terminar"
@@ -316,8 +323,7 @@ public class MainActivity extends Activity {
             return;
         }
         final String url = m.group();
-        // Al agregar una PC nueva se le puede poner un nombre.
-        if (yaExiste(url)) {
+        if (!preguntarNombre || yaExiste(url)) {
             recordarPc(url, null);
             enlace = url;
             conectar();
@@ -395,7 +401,7 @@ public class MainActivity extends Activity {
             ClipData datos = c.getPrimaryClip();
             if (datos != null && datos.getItemCount() > 0) {
                 CharSequence t = datos.getItemAt(0).coerceToText(this);
-                usar(t == null ? "" : t.toString());
+                usar(t == null ? "" : t.toString(), true);
             } else {
                 Toast.makeText(this, "No hay nada copiado", Toast.LENGTH_SHORT).show();
             }
@@ -590,7 +596,7 @@ public class MainActivity extends Activity {
         IntentResult qr = IntentIntegrator.parseActivityResult(pedido, resultado, datos);
         if (qr != null) {
             if (qr.getContents() != null) {
-                usar(qr.getContents());
+                usar(qr.getContents(), true);
             }
             return;
         }
