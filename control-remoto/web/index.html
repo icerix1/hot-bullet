@@ -135,7 +135,8 @@
 
   let ws = null, mon = { w: 1920, h: 1080 }, nmon = 1, monIdx = 0;
   let cur = { x: .5, y: .5 }, view = { l: 0, t: 0, w: 1, h: 1 };
-  let zoom = 1, mode = 'pad', qIdx = 1, panX = 0, panY = 0;
+  let zoom = 1, mode = 'pad', qIdx = 1, panX = 0, panY = 0, autoQ = true;
+  let rtts = [], ajusteTimer = 0, qFrames = null;
   let caps = { video: false, stun: null, audio: false, clip: false }, pc = null, videoOn = false, wantVideo = true, videoTimer = 0;
   const mods = new Set();
 
@@ -225,9 +226,31 @@
       pingPend = Date.now(); send({ t: 'ping', ts: pingPend });
     };
     tic(); pingTimer = setInterval(tic, 2000);
+    clearInterval(ajusteTimer); ajusteTimer = setInterval(ajustarCalidad, 4000);
   }
-  function pararPing() { clearInterval(pingTimer); pingTimer = 0; pingPend = 0; $('net').classList.remove('show'); }
-  function verPong(ts) { pingPend = 0; pintarNet(Date.now() - ts); }
+  function pararPing() { clearInterval(pingTimer); pingTimer = 0; pingPend = 0; clearInterval(ajusteTimer); rtts = []; qFrames = null; $('net').classList.remove('show'); }
+  function verPong(ts) { pingPend = 0; const ms = Date.now() - ts; rtts.push(ms); if (rtts.length > 4) rtts.shift(); pintarNet(ms); }
+
+  // ---------- calidad automática ----------
+  // Si la conexión va holgada sube la nitidez; si hay demora o se pierden
+  // cuadros, la baja. Se apaga eligiendo una calidad fija con el botón.
+  function etiquetaQ() {
+    $('bQ').textContent = autoQ ? 'Calidad auto · ' + QUALS[qIdx][1].split(' ')[1] : QUALS[qIdx][1];
+  }
+  function fijarQ(i) { qIdx = Math.max(0, Math.min(2, i)); send({ t: 'cfg', q: QUALS[qIdx][0] }); etiquetaQ(); }
+  function ajustarCalidad() {
+    if (!autoQ || !videoOn || rtts.length < 2) return;
+    const orden = [...rtts].sort((a, b) => a - b), med = orden[orden.length >> 1];
+    // Proporción de cuadros perdidos desde la última vez.
+    let perdidos = 0;
+    try {
+      const q = vid.getVideoPlaybackQuality();
+      if (qFrames) { const dt = q.totalVideoFrames - qFrames.t, dd = q.droppedVideoFrames - qFrames.d; perdidos = dt > 0 ? dd / dt : 0; }
+      qFrames = { t: q.totalVideoFrames, d: q.droppedVideoFrames };
+    } catch (_) {}
+    if (med > 220 || perdidos > 0.2) fijarQ(qIdx - 1);
+    else if (med < 120 && perdidos < 0.03) fijarQ(qIdx + 1);
+  }
   function pintarNet(ms) {
     $('net').classList.add('show');
     if (ms == null) { $('netDot').style.background = '#e5484d'; $('netMs').textContent = 'sin respuesta'; return; }
@@ -516,7 +539,13 @@
   $('bKeys').onclick = () => { const p = $('panel'); p.hidden = !p.hidden; $('bKeys').classList.toggle('on', !p.hidden); };
   $('bMode').onclick = () => { mode = mode === 'pad' ? 'direct' : 'pad'; $('bMode').textContent = mode === 'pad' ? 'Touchpad' : 'Táctil directo'; };
   $('bZoom').onclick = () => { panX = panY = 0; setZoom(zoom >= 3 ? 1 : Math.floor(zoom) + 1); };
-  $('bQ').onclick = () => { qIdx = (qIdx + 1) % QUALS.length; $('bQ').textContent = QUALS[qIdx][1]; send({ t: 'cfg', q: QUALS[qIdx][0] }); };
+  $('bQ').onclick = () => {
+    // Auto → Baja → Media → Alta → Auto
+    if (autoQ) { autoQ = false; fijarQ(0); }
+    else if (qIdx < 2) { fijarQ(qIdx + 1); }
+    else { autoQ = true; fijarQ(1); }
+    etiquetaQ();
+  };
   $('bVid').onclick = () => { wantVideo = !wantVideo; wantVideo ? startVideo() : stopVideo(); };
   $('bSnd').onclick = () => { vid.muted = !vid.muted; vid.play().catch(() => {}); $('bSnd').classList.toggle('on', !vid.muted); };
   $('bMore').onclick = () => { kb.blur(); $('extra').hidden = false; loadFiles(); };
@@ -591,8 +620,9 @@
   $('bMon').onclick = () => send({ t: 'cfg', mon: (monIdx + 1) % nmon });
 
   // Para depurar/automatizar desde la consola.
-  window.__rc = { send, state: () => ({ cur, mon, mode, zoom, videoOn, vw: vid.videoWidth, vh: vid.videoHeight, t: vid.currentTime, rtc: pc && pc.connectionState, open: !!ws && ws.readyState === 1 }) };
+  window.__rc = { send, fijarQ, ajustarCalidad, state: () => ({ cur, mon, mode, zoom, videoOn, autoQ, qIdx, vw: vid.videoWidth, vh: vid.videoHeight, t: vid.currentTime, rtc: pc && pc.connectionState, open: !!ws && ws.readyState === 1 }) };
 
+  etiquetaQ();
   layout();
   connect();
 })();

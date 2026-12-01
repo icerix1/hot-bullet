@@ -91,6 +91,12 @@ async def probar(token):
                 assert await r.read() == contenido, "bajar"
             async with http.get(BASE + "/archivos") as r:
                 assert r.status == 403, "archivos sin clave"
+            async with http.get(BASE + "/info", headers=clave) as r:
+                info = await r.json()
+                assert "mac" in info and info.get("host"), "info"
+            async with http.get(BASE + "/info") as r:
+                assert r.status == 403, "info sin clave"
+            print("ok  info de la PC (MAC / nombre)")
             import pathlib
             (pathlib.Path(lista["carpeta"]) / nombre).unlink()
             print("ok  archivos: subir, listar, bajar")

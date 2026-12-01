@@ -47,7 +47,10 @@ import org.json.JSONObject;
 
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
@@ -305,6 +308,95 @@ public class MainActivity extends Activity {
         web.loadUrl(enlace);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         pantallaCompleta(true);
+        final String url = enlace;
+        new Thread(() -> traerInfo(url)).start();  // guarda la MAC para Wake-on-LAN
+    }
+
+    /** Pide a la PC su MAC y la guarda junto a esa PC, para poder encenderla después. */
+    private void traerInfo(String origen) {
+        try {
+            Uri base = Uri.parse(origen);
+            URL u = new URL(base.getScheme() + "://" + base.getEncodedAuthority() + "/info");
+            HttpURLConnection con = (HttpURLConnection) u.openConnection();
+            con.setRequestProperty("X-Clave", base.getFragment());
+            con.setConnectTimeout(8000);
+            con.setReadTimeout(8000);
+            if (con.getResponseCode() != 200) {
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            try (InputStream in = con.getInputStream()) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    sb.append(new String(buf, 0, n, "UTF-8"));
+                }
+            }
+            JSONObject info = new JSONObject(sb.toString());
+            String mac = info.optString("mac", null);
+            if (mac != null && !mac.isEmpty() && !mac.equals("null")) {
+                guardarMac(origen, mac);
+            }
+        } catch (Exception ignorado) {
+        }
+    }
+
+    private void guardarMac(String url, String mac) {
+        Uri u = Uri.parse(url);
+        JSONArray lista = pcs();
+        for (int i = 0; i < lista.length(); i++) {
+            JSONObject pc = lista.optJSONObject(i);
+            Uri v = Uri.parse(pc.optString("enlace"));
+            if (v.getHost() != null && v.getHost().equals(u.getHost()) && v.getPort() == u.getPort()) {
+                try {
+                    pc.put("mac", mac);
+                    guardarPcs(lista);
+                } catch (Exception ignorado) {
+                }
+                return;
+            }
+        }
+    }
+
+    /** Enciende una PC con Wake-on-LAN (solo en la misma red WiFi). */
+    private void encender(String mac, String nombre) {
+        Toast.makeText(this, "Enviando señal de encendido a " + nombre + "…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            boolean ok = enviarWol(mac);
+            runOnUiThread(() -> Toast.makeText(this, ok
+                    ? "Señal enviada. La PC tarda unos segundos en encender."
+                    : "No se pudo enviar la señal.", Toast.LENGTH_LONG).show());
+        }).start();
+    }
+
+    private boolean enviarWol(String mac) {
+        try {
+            String[] partes = mac.split("[:-]");
+            if (partes.length != 6) {
+                return false;
+            }
+            byte[] destino = new byte[6];
+            for (int i = 0; i < 6; i++) {
+                destino[i] = (byte) Integer.parseInt(partes[i], 16);
+            }
+            byte[] paquete = new byte[102];  // 6 bytes 0xFF + 16 veces la MAC
+            for (int i = 0; i < 6; i++) {
+                paquete[i] = (byte) 0xff;
+            }
+            for (int i = 6; i < 102; i += 6) {
+                System.arraycopy(destino, 0, paquete, i, 6);
+            }
+            try (DatagramSocket socket = new DatagramSocket()) {
+                socket.setBroadcast(true);
+                for (int puerto : new int[]{9, 7}) {
+                    socket.send(new DatagramPacket(paquete, paquete.length,
+                            InetAddress.getByName("255.255.255.255"), puerto));
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private void usar(String texto) {
@@ -438,6 +530,7 @@ public class MainActivity extends Activity {
             JSONObject pc = lista.optJSONObject(i);
             final String url = pc.optString("enlace");
             final String nombre = pc.optString("nombre", "PC");
+            final String mac = pc.optString("mac", "");
             final int idx = i;
             LinearLayout fila = new LinearLayout(this);
             fila.setOrientation(LinearLayout.HORIZONTAL);
@@ -459,6 +552,19 @@ public class MainActivity extends Activity {
                 conectar();
             });
             fila.addView(abrir);
+
+            if (!mac.isEmpty()) {
+                Button power = new Button(this);
+                power.setText("⏻");
+                power.setOnClickListener(v -> new AlertDialog.Builder(this)
+                        .setTitle("Encender " + nombre)
+                        .setMessage("Enviar la señal de encendido (Wake-on-LAN). Solo funciona si"
+                                + " este celular está en la misma red WiFi que la PC.")
+                        .setPositiveButton("Encender", (d, w) -> encender(mac, nombre))
+                        .setNegativeButton("Cancelar", null)
+                        .show());
+                fila.addView(power);
+            }
 
             Button borrar = new Button(this);
             borrar.setText("✕");

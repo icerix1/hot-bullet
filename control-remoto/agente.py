@@ -33,6 +33,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import uuid
 import webbrowser
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -118,10 +119,18 @@ def numero(valor, limite):
 
 
 class Pantalla:
-    """Captura de pantalla. Se usa siempre desde un unico hilo."""
+    """Captura de pantalla. Se usa siempre desde un unico hilo.
+
+    Para el video usa, si puede, DXGI Desktop Duplication (dxcam) en Windows,
+    que es por hardware y gasta mucha menos CPU. Si no esta disponible o falla,
+    vuelve solo a mss. Las imagenes JPEG (modo sin video) siempre usan mss.
+    """
 
     def __init__(self):
         self._sct = None
+        self._dx = {}          # una camara dxcam por monitor
+        self._dx_ok = None     # None=sin probar, True/False
+        self.backend = "mss"
 
     def _mss(self):
         if self._sct is None:
@@ -130,6 +139,27 @@ class Pantalla:
 
     def monitores(self):
         return list(self._mss().monitors[1:])
+
+    def _camara_dx(self, indice):
+        """Camara dxcam para ese monitor, o None si DXGI no sirve en esta PC."""
+        if self._dx_ok is False or sys.platform != "win32":
+            return None
+        try:
+            import dxcam
+        except Exception:
+            self._dx_ok = False
+            return None
+        cam = self._dx.get(indice)
+        if cam is None:
+            try:
+                cam = dxcam.create(output_idx=indice, output_color="RGB")
+                if cam is None:
+                    raise RuntimeError("sin salida DXGI")
+            except Exception:
+                self._dx_ok = False
+                return None
+            self._dx[indice] = cam
+        return cam
 
     def capturar(self, indice, ancho_max, calidad, firma_previa):
         mons = self.monitores()
@@ -148,23 +178,44 @@ class Pantalla:
         img.save(salida, "JPEG", quality=calidad)
         return salida.getvalue(), firma, mon
 
+    def _achicar(self, img, ancho_max):
+        ancho = min(img.width, ancho_max)
+        alto = round(img.height * ancho / img.width)
+        ancho, alto = max(2, ancho - ancho % 2), max(2, alto - alto % 2)
+        if (ancho, alto) != img.size:
+            img = img.resize((ancho, alto), Image.BILINEAR)
+        return img
 
     def capturar_video(self, indice, ancho_max, firma_previa):
         """Devuelve (imagen PIL de lados pares, firma). imagen es None si no cambio nada."""
         mons = self.monitores()
-        mon = mons[max(0, min(indice, len(mons) - 1))]
+        indice = max(0, min(indice, len(mons) - 1))
+        mon = mons[indice]
+
+        cam = self._camara_dx(indice)
+        if cam is not None:
+            try:
+                cuadro = cam.grab()  # None = no cambio desde la toma anterior
+                if cuadro is None:
+                    return None, (firma_previa if isinstance(firma_previa, tuple) else ("dx",))
+                alto_px, ancho_px = cuadro.shape[0], cuadro.shape[1]
+                # Si el tamano no coincide con el monitor (ej. indices distintos), usar mss.
+                if (ancho_px, alto_px) == (mon["width"], mon["height"]):
+                    if self.backend != "dxgi":
+                        self.backend = "dxgi"
+                    img = Image.fromarray(cuadro)
+                    return self._achicar(img, ancho_max), ("dx",)
+                self._dx_ok = False  # tamano raro: dejar DXGI y seguir con mss
+            except Exception:
+                self._dx_ok = False  # cualquier falla de DXGI: volver a mss sin cortar
+
         toma = self._mss().grab(mon)
         crudo = toma.bgra
         firma = (zlib.adler32(crudo), indice, ancho_max)
         if firma == firma_previa:
             return None, firma
         img = Image.frombytes("RGB", toma.size, crudo, "raw", "BGRX")
-        ancho = min(img.width, ancho_max)
-        alto = round(img.height * ancho / img.width)
-        ancho, alto = max(2, ancho - ancho % 2), max(2, alto - alto % 2)
-        if (ancho, alto) != img.size:
-            img = img.resize((ancho, alto), Image.BILINEAR)
-        return img, firma
+        return self._achicar(img, ancho_max), firma
 
 
 class PistaPantalla(VideoStreamTrack):
@@ -465,6 +516,18 @@ class Agente:
             return web.Response(status=403)
         return web.json_response({"carpeta": str(self.carpeta), "archivos": self._listar()},
                                  headers={"Cache-Control": "no-store"})
+
+    async def info(self, request):
+        """Datos de la PC para la app: MAC (para Wake-on-LAN) y nombre."""
+        if not self._autorizado(request):
+            return web.Response(status=403)
+        n = uuid.getnode()
+        mac = ":".join(f"{(n >> b) & 0xff:02x}" for b in range(40, -1, -8))
+        # Si getnode() inventó una MAC (bit 'local' en el primer byte), no sirve para WoL.
+        confiable = not (n >> 40) & 0x01
+        return web.json_response(
+            {"mac": mac if confiable else None, "host": socket.gethostname()},
+            headers={"Cache-Control": "no-store"})
 
     async def bajar(self, request):
         if not self._autorizado(request):
@@ -799,6 +862,7 @@ async def principal(args):
     app.router.add_get("/", agente.pagina)
     app.router.add_get("/ws", agente.ws)
     app.router.add_get("/archivos", agente.archivos)
+    app.router.add_get("/info", agente.info)
     app.router.add_get("/archivo/{nombre}", agente.bajar)
     app.router.add_post("/subir", agente.subir)
     runner = web.AppRunner(app, access_log=None)

@@ -17,6 +17,8 @@ if errorlevel 1 goto :error
 if errorlevel 1 goto :error
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q -r requirements-video.txt
 if errorlevel 1 echo Aviso: no se pudo instalar el modulo de video. Va a funcionar con imagenes fijas.
+".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q -r requirements-windows.txt
+if errorlevel 1 echo Aviso: captura acelerada (DXGI) no disponible. Va a usar captura normal.
 echo ok> ".venv\instalado2"
 
 :correr

@@ -105,6 +105,17 @@ La app agrega sobre la página web:
   desactiva desde el menú de Atrás.
 - **Pantalla completa y siempre encendida.**
 
+La app también puede **encender la PC a distancia (Wake-on-LAN)**: cuando te
+conectás una vez, guarda la dirección de red de la PC, y después, si la PC
+quedó suspendida o apagada, el botón **⏻** al lado de su nombre le manda la
+señal de encendido. Para que funcione:
+
+- El celular tiene que estar en la **misma red WiFi** que la PC (no sirve por
+  Tailscale ni por internet).
+- En la PC hay que tener activado Wake-on-LAN en la BIOS/UEFI y en las
+  propiedades del adaptador de red (y, para despertarla desde apagada, que la
+  placa quede alimentada).
+
 Requiere Android 10 o superior. Los cambios de la página no necesitan
 reinstalar la app, porque la sirve la PC. Para que las actualizaciones de la
 app se instalen encima sin desinstalar, hay que configurar una firma estable
@@ -141,7 +152,9 @@ Botones de abajo:
   copiar, pegar, Alt+Tab, etc.
 - **Touchpad / Táctil directo**: en táctil directo el clic va donde se toca.
 - **Zoom**: agranda la imagen siguiendo al cursor.
-- **Calidad**: baja si la conexión es lenta, alta si se necesita leer texto chico.
+- **Calidad**: por defecto está en **automática**: sube la nitidez cuando la
+  conexión va holgada y la baja cuando hay demora o se pierden cuadros. El
+  botón cambia a una calidad fija (baja/media/alta) y vuelve a automática.
 - **Video / Imagen fija**: por defecto la pantalla llega como video en tiempo
   real (más fluido, menos datos). "Imagen fija" manda capturas sueltas, más
   lentas pero a veces más nítidas. Si el video no logra conectar, pasa solo a
@@ -237,6 +250,9 @@ sesión automático de Windows. Se quita con la misma opción 5 o con
   de nuevo. Si el túnel se cae, el agente abre otro solo, pero la dirección
   también cambia y hay que escanear el QR nuevo desde la PC. Una dirección
   fija se consigue con el modo Tailscale (ver arriba).
+- La captura de pantalla usa **DXGI (aceleración de Windows)** cuando está
+  disponible, que gasta mucha menos CPU; si no, usa captura normal sin que
+  tengas que hacer nada.
 - El video viaja directo entre la PC y el celular (WebRTC). Con Tailscale o
   en el mismo WiFi conecta siempre; por el túnel de Cloudflare depende de los
   routers de cada lado y, si no puede, queda en imagen fija. En ese modo se
